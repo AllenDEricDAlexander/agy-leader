@@ -30,6 +30,21 @@ Doctor reports the binary, authentication, and readiness of each provider, along
 
 Use `bun run start` to launch the stdio server from the checkout. In a different MCP host, point Bun at the absolute path to `src/index.ts` under your checkout.
 
+Claude Code also works without `claude auth login`: supply `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in the MCP server's `env`. For a custom gateway, also set `ANTHROPIC_BASE_URL`. GUI hosts may not inherit your shell profile; you can instead use your user-level `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`):
+
+```json
+{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "<your-gateway-token>",
+    "ANTHROPIC_BASE_URL": "https://gateway.example.com",
+    "ANTHROPIC_MODEL": "sonnet",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high"
+  }
+}
+```
+
+The bridge rereads that file for each health check, model listing, and turn. Nonblank MCP process values take precedence over the same user `env` keys. Model defaults also fall back to top-level `model` and `effortLevel`. Turns retain `--restricted --safe-mode`; only an explicit authentication, endpoint, model, and cloud-routing environment allowlist crosses that boundary. Project/local settings, hooks, permissions, and executable environment overrides such as `PATH` and `NODE_OPTIONS` are never imported from this file. Use absolute paths for `CLAUDE_CONFIG_DIR`, `HOME`, and `USERPROFILE` overrides. See [Claude authentication and isolation](docs/architecture.md#claude-authentication-and-isolation) for cloud credentials and `apiKeyHelper` behavior. [Official Claude Code environment reference](https://code.claude.com/docs/en/env-vars)
+
 ## Install the Antigravity plugin
 
 Run the installer and enable the plugin from the repository root.
@@ -38,7 +53,7 @@ Run the installer and enable the plugin from the repository root.
 bun run install:plugin --symlink && agy plugin enable agy-leader
 ```
 
-The installer builds the UI and prepares dependencies. In `--symlink` mode it creates `~/.gemini/config/plugins/agy-leader` with links to the checkout's components and a separate absolute-path MCP configuration. The checkout's portable template stays unchanged. Omit `--symlink` to install a standalone copy. A repeated development install can refresh the installer-owned links to the same checkout; an existing copy or installation from another checkout requires manual review before replacement.
+The installer builds the UI and prepares dependencies. In `--symlink` mode it creates `~/.gemini/config/plugins/agy-leader` with links to the checkout's components and a separate absolute-path MCP configuration. The checkout's portable template stays unchanged. Omit `--symlink` to install a standalone copy. A repeated development install can refresh the installer-owned links to the same checkout and preserves a user-configured `mcpServers["agy-leader"].env` object in the installed `mcp_config.json`; an existing copy or installation from another checkout requires manual review before replacement.
 
 In Antigravity, open **Customizations → Installed** to verify **AGY Leader** is enabled. Open **AGY Leader · Monitor** from the global Plugins list and **AGY Leader · Trace** from the conversation side pane. The installer reports legacy plugin or server entries. If you are replacing an earlier installation, disable the older entry in Antigravity after verifying the new one. [Antigravity plugin documentation](https://antigravity.google/docs/build-plugins)
 
