@@ -1,0 +1,16 @@
+# Dependencies and generated output
+node_modules/
+/target/
+/crates/*/target/
+/src/wasm/
+/ui/dist/
+/coverage/
+.cache/
+
+# Local files
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+*.tmp

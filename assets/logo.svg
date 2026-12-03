@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">AGY Leader</title>
+  <path d="M64 39v16m0 0L35 76m29-21 29 21" fill="none" stroke="#131B2B" stroke-linecap="round" stroke-width="16"/>
+  <path d="M64 39v16m0 0L35 76m29-21 29 21" fill="none" stroke="#E9F1FF" stroke-linecap="round" stroke-width="7"/>
+  <rect x="46" y="14" width="36" height="28" rx="9" fill="#3B54C8" stroke="#F3F6FF" stroke-width="3"/>
+  <rect x="14" y="76" width="42" height="38" rx="10" fill="#176963" stroke="#E6FFF6" stroke-width="3"/>
+  <rect x="72" y="76" width="42" height="38" rx="10" fill="#7D3E37" stroke="#FFF0EA" stroke-width="3"/>
+  <path d="m55 24 5 4-5 4m10 0h7M26 90l5 5-5 5m10 0h8m40-10 5 5-5 5m10 0h8" fill="none" stroke="#FFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+</svg>

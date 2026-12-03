@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGY Leader · Monitor</title>
+  <!-- app-styles -->
+</head>
+<body>
+  <main class="shell dashboard">
+    <header class="page-head">
+      <div>
+        <h1>AGY Leader · Monitor</h1>
+        <p class="subheading">本地 Project 与 Session 调用记录</p>
+      </div>
+      <div class="head-actions">
+        <span class="connection" id="connection" role="status">连接中</span>
+        <button class="button ghost" id="health-button" type="button" disabled>运行诊断</button>
+        <button class="button ghost danger" id="clear-button" type="button" disabled>清空历史</button>
+      </div>
+    </header>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <p class="action-message" id="action-message" role="status" hidden></p>
+    <section class="diagnostics" id="health-result" aria-label="运行诊断结果" hidden></section>
+    <section class="metrics" id="metrics" aria-label="全局概览" aria-busy="true"></section>
+    <section class="dashboard-block" aria-labelledby="projects-heading">
+      <div class="section-head">
+        <h2 id="projects-heading">Project</h2>
+        <button class="button ghost" id="reset-project" type="button" hidden>全部项目</button>
+      </div>
+      <div class="projects" id="projects"></div>
+      <p class="trace-caption" id="projects-limit" hidden></p>
+    </section>
+    <section class="dashboard-block" aria-labelledby="sessions-heading">
+      <div class="section-head">
+        <h2 id="sessions-heading">Session</h2>
+        <span class="muted" id="session-count"></span>
+      </div>
+      <div class="filters">
+        <label>Project <select id="project-filter" aria-label="筛选 Project" disabled><option value="">全部项目</option></select></label>
+        <label>Provider <select id="provider-filter" aria-label="筛选 Provider" disabled><option value="">全部 Provider</option></select></label>
+        <label>状态
+          <select id="status-filter" aria-label="筛选状态" disabled>
+            <option value="">全部状态</option>
+            <option value="running">运行中</option>
+            <option value="completed">已完成</option>
+            <option value="failed">失败</option>
+            <option value="cancelled">已取消</option>
+          </select>
+        </label>
+      </div>
+      <div class="sessions" id="sessions"></div>
+      <nav class="pagination" id="session-pagination" aria-label="Session 分页" hidden></nav>
+    </section>
+  </main>
+  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
+    <form method="dialog">
+      <h2 id="clear-title">清空本地调用历史？</h2>
+      <p id="clear-description">已结束的追踪记录将从本地历史删除。运行中的任务会继续。</p>
+      <div class="dialog-actions">
+        <button class="button ghost" value="cancel" type="submit" autofocus>返回</button>
+        <button class="button destructive" value="clear" type="submit">清空历史</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- app-script -->
+</body>
+</html>

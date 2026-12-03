@@ -1,0 +1,12 @@
+{
+  "name": "agy-leader",
+  "displayName": "AGY Leader",
+  "version": "0.3.0",
+  "description": "Connect Antigravity to the official local Codex and Claude Code CLIs. Run coding tasks in parallel Git worktrees and inspect the AGY → MCP → CLI trace.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "检查本机可用的 Codex 和 Claude Code，以及它们支持的模型。",
+    "用独立 Git worktree 同时派发实现与评审，完成后展示可合回的 diff。",
+    "打开 AGY Leader · Monitor，查看本地 Project、Session 和四阶段调用链路。"
+  ]
+}

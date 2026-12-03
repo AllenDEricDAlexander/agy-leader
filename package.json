@@ -1,0 +1,30 @@
+{
+  "name": "agy-leader",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "doctor": "bun run src/index.ts --doctor",
+    "build": "bun run build:ui",
+    "build:ui": "bun run scripts/build-ui.ts",
+    "build:wasm": "bun run scripts/build-wasm.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "install:plugin": "bun run scripts/install-plugin.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.9.3"
+  },
+  "description": "Antigravity Plugin for routing official local CLI agents with isolated Git worktrees and MCP App tracing.",
+  "license": "MIT",
+  "engines": {
+    "bun": ">=1.4.5"
+  }
+}

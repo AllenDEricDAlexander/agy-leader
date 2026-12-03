@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agy-leader": {
+      "command": "bun",
+      "args": ["run", "${PLUGIN_ROOT}/src/index.ts"]
+    }
+  }
+}
