@@ -147,10 +147,11 @@ test("MCP coding tool executes the real Codex adapter against a local stdio fixt
   expect(first.text).toStartWith("[Provider: codex | Model: mock-model | Reasoning: high | Thread: thread-1]");
 });
 
-test("real stdio entrypoint persists model configuration at the configured path and exits on host disconnect", async () => {
+test("real stdio entrypoint migrates model configuration at the configured path and exits on host disconnect", async () => {
   const errors: string[] = [];
   const directory = await mkdtemp(join(tmpdir(), "agy-stdio-config-"));
   const configPath = join(directory, "models.json");
+  await Bun.write(configPath, JSON.stringify({ tiers: { high: "custom-high", medium: "custom-medium", low: "custom-low" } }));
   const transport = new StdioClientTransport({
     command: process.execPath, args: [join(import.meta.dir, "../src/index.ts")], cwd: join(import.meta.dir, ".."),
     env: { DEFAULT_AGENT_PROVIDER: "codex", CODEX_BIN: "/missing/never-run-real-codex", AGY_LEADER_MODEL_CONFIG_FILE: configPath },
@@ -165,9 +166,20 @@ test("real stdio entrypoint persists model configuration at the configured path 
     expect(client.getServerVersion()).toMatchObject({ name: "agy-leader", version: "0.3.0" });
     const tools = await client.listTools();
     expect(tools.tools).toHaveLength(16);
-    const tiers = { high: "custom-high", medium: "custom-medium", low: "custom-low" };
-    expect((await call(client, "agent_app_set_model_config", { tiers })).isError).not.toBe(true);
-    expect(await Bun.file(configPath).json()).toEqual({ tiers });
+    const codex = {
+      high: { model: "custom-high", reasoning_effort: "" },
+      medium: { model: "custom-medium", reasoning_effort: "" },
+      low: { model: "custom-low", reasoning_effort: "" },
+    };
+    const current = await call(client, "agent_app_get_model_config", { provider: "codex" });
+    expect(current.structuredContent).toMatchObject({ providers: { codex }, file_path: configPath });
+    const tiers = {
+      high: { model: "opus", reasoning_effort: "max" },
+      medium: { model: "sonnet", reasoning_effort: "high" },
+      low: { model: "haiku", reasoning_effort: "" },
+    };
+    expect((await call(client, "agent_app_set_model_config", { provider: "claude-code", tiers })).isError).not.toBe(true);
+    expect(await Bun.file(configPath).json()).toEqual({ providers: { codex, "claude-code": tiers } });
     expect(errors).toEqual([]);
   } finally {
     await client.close();

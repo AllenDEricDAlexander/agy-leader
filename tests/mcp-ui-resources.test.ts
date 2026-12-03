@@ -64,8 +64,9 @@ test("MCP routes Claude stream-json subprocess turns into one app session withou
     env: { PATH: process.env.PATH, HOME: cwd, USERPROFILE: cwd, CLAUDE_CONFIG_DIR: join(cwd, "user-config") } });
   try {
     await withServer([new MockProvider("codex"), claude], async (client) => {
-      const first = await call(client, "agent_ask", { provider: "claude-code", cwd, prompt: "first review" });
+      const first = await call(client, "agent_ask", { provider: "claude-code", cwd, prompt: "first review", task_intensity: "medium" });
       expect(first.isError).not.toBe(true);
+      expect(first.structuredContent?.reasoning_effort).toBe("medium");
       const threadId = first.structuredContent?.thread_id;
       expect(threadId).toMatch(/^[\da-f-]{36}$/);
       const second = await call(client, "agent_run_task", { provider: "claude-code", cwd, prompt: "update files", thread_id: threadId });
@@ -128,6 +129,17 @@ test("MCP registers and serves built, self-contained app resources and app-only 
       expect(embeddedIcon.equals(Buffer.from(await iconFile.arrayBuffer()))).toBe(true);
       expect(embeddedIcon.byteLength).toBeLessThanOrEqual(35 * 1024);
       expect(content.text.replace(brandMark[0], "")).not.toMatch(/<(?:script|link|img|iframe)\b[^>]*\s(?:src|href)\s*=/i);
+      if (view.file === "dashboard.html") {
+        const html = content.text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+        for (const id of ["overview-view", "models-view", "project-tree", "session-detail", "archive-filters", "model-tab-codex", "model-tab-claude-code"]) {
+          expect(html).toContain(`id="${id}"`);
+        }
+        expect(html.indexOf('id="project-tree"')).toBeGreaterThan(html.indexOf('id="overview-view"'));
+        expect(html.indexOf('id="session-detail"')).toBeLessThan(html.indexOf('id="models-view"'));
+        expect(html).toMatch(/<[^>]*\bid="models-view"[^>]*\bhidden\b/);
+        expect(content.text).toContain("agent_app_set_archived");
+        expect(content.text).not.toMatch(/清空历史|agent_app_clear_traces|clear-history|clear-dialog/);
+      }
 
       const entry = tools.find((tool) => tool.name === view.tool);
       expect(entry?._meta).toMatchObject({
@@ -136,9 +148,10 @@ test("MCP registers and serves built, self-contained app resources and app-only 
       });
     }
 
-    for (const name of ["agent_app_traces", "agent_app_clear_traces", "agent_app_health", "agent_app_get_model_config", "agent_app_set_model_config"]) {
+    for (const name of ["agent_app_traces", "agent_app_set_archived", "agent_app_health", "agent_app_get_model_config", "agent_app_set_model_config"]) {
       expect(tools.find((tool) => tool.name === name)?._meta?.ui).toMatchObject({ visibility: ["app"] });
     }
+    expect(tools.some((tool) => tool.name === "agent_app_clear_traces")).toBe(false);
     const health = await call(client, "agent_app_health");
     expect(health.isError).not.toBe(true);
     expect(health.structuredContent).toMatchObject({
@@ -274,7 +287,7 @@ test("the app can filter older failed sessions and paginate a multi-turn timelin
   }
 });
 
-test("app-only clear removes finished traces, keeps live jobs and observes targeted cancellation", async () => {
+test("app-only archive hides and restores traces while an active turn can still be cancelled", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "agent-app-cancel-test-"));
   const entered = Promise.withResolvers<void>();
   const provider = new MockProvider("codex", async (req, emit) => {
@@ -303,24 +316,37 @@ test("app-only clear removes finished traces, keeps live jobs and observes targe
         steps: [expect.objectContaining({ label: "Wait for interrupt" })],
       }]);
 
-      const clear = await call(client, "agent_app_clear_traces");
-      expect(clear.isError).not.toBe(true);
-      const afterClear = await snapshot(client);
-      expect(afterClear.summary).toMatchObject({ active_count: 1, turn_count: 1, session_count: 1 });
-      expect(afterClear.active_traces[0]?.job_id).toBe(jobId);
+      const sessionKey = "codex:thread-1";
+      const projectPath = before.projects[0]?.project_path;
+      expect(projectPath).toBe(await realpath(cwd));
+      for (const invalid of [{ archived: true }, { session_key: sessionKey, project_path: projectPath, archived: true }]) {
+        expect((await call(client, "agent_app_set_archived", invalid)).isError).toBe(true);
+      }
+      expect((await call(client, "agent_app_set_archived", { session_key: sessionKey, archived: true })).isError).not.toBe(true);
+      expect((await snapshot(client)).summary).toMatchObject({ active_count: 1, turn_count: 1, archived_session_count: 1 });
+      expect((await snapshot(client, { archived: "archived" })).sessions).toMatchObject([{ session_key: sessionKey, archived: true }]);
+      expect((await call(client, "agent_app_set_archived", { project_path: projectPath, archived: true })).isError).not.toBe(true);
+      expect((await snapshot(client)).sessions).toHaveLength(0);
+      const complete = await snapshot(client, { archived: "all" });
+      expect(complete.summary).toMatchObject({ turn_count: 2, archived_project_count: 1, archived_session_count: 2 });
+      expect(complete.active_traces[0]?.job_id).toBe(jobId);
 
       const cancel = await call(client, "agent_cancel_task", { provider: "codex", job_id: jobId });
       expect(cancel.structuredContent?.status).toBe("cancelled");
       expect(provider.interrupts).toEqual([{ threadId: "active-thread", turnId: "active-turn" }]);
 
       const deadline = performance.now() + 2_000;
-      let final = await snapshot(client);
+      let final = await snapshot(client, { archived: "all" });
       while (final.active_traces.some((trace) => trace.job_id === jobId) && performance.now() < deadline) {
         await Bun.sleep(5);
-        final = await snapshot(client);
+        final = await snapshot(client, { archived: "all" });
       }
-      expect(final.summary).toMatchObject({ active_count: 0, turn_count: 1 });
-      expect(final.sessions[0]?.turns[0]).toMatchObject({ job_id: jobId, status: "cancelled" });
+      expect(final.summary).toMatchObject({ active_count: 0, turn_count: 2 });
+      expect(final.sessions.flatMap(({ turns }) => turns).find(({ job_id }) => job_id === jobId)).toMatchObject({ status: "cancelled" });
+      expect((await call(client, "agent_app_set_archived", { project_path: projectPath, archived: false })).isError).not.toBe(true);
+      expect((await snapshot(client)).summary).toMatchObject({ turn_count: 1, archived_project_count: 0, archived_session_count: 1 });
+      expect((await call(client, "agent_app_set_archived", { session_key: sessionKey, archived: false })).isError).not.toBe(true);
+      expect((await snapshot(client)).summary).toMatchObject({ turn_count: 2, archived_session_count: 0 });
     });
   } finally {
     await rm(cwd, { recursive: true, force: true });

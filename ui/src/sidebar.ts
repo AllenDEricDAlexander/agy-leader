@@ -211,6 +211,8 @@ mount.append(empty("等待链路数据", "正在连接宿主并读取最近的�
 const monitor = createMonitor({
   name: "AGY Leader · Trace",
   limit: 24,
+  overviewIncludesArchived: true,
+  initialQuery: { archived: "all" },
   onSnapshot(next) {
     const active = new Set(next.active_traces.map((trace) => trace.job_id));
     if (next.summary.active_count <= next.active_traces.length) {

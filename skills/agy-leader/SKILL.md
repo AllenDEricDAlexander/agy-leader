@@ -15,17 +15,17 @@ description: Route Antigravity coding and review tasks to Codex or Claude Code, 
 
 ## 按任务强度选择模型
 
-委派给 `agent_ask`、`agent_run_task` 或 `agent_start_task` 时，按任务复杂度传 `task_intensity`。仅在用户明确指定模型 ID 时传 `model`，该参数优先于强度映射。
+委派给 `agent_ask`、`agent_run_task` 或 `agent_start_task` 时，按任务复杂度传 `task_intensity`。插件从目标 Provider 的配置补齐 `model` 和 `reasoning_effort`。两者均可独立显式覆盖，其中空字符串 effort 表示跟随 Provider 的运行时默认值。
 
-| 强度 | 适用任务 | Codex 出厂模型 |
-| --- | --- | --- |
-| `high` | 复杂架构设计、跨模块重构、疑难 Bug 深度排查、高风险代码变更 | `GPT-6.2-astra` |
-| `medium` | 常规功能实现、中等规模修改、测试编写、常规代码评审 | `gpt-6.2-sol` |
-| `low` | 简单问答、文档或注释整理、轻量只读分析、小范围机械修改 | `gpt-6-luna` |
+| 强度 | 适用任务 | Codex 出厂模型与 effort | Claude Code 出厂模型与 effort |
+| --- | --- | --- | --- |
+| `high` | 复杂架构设计、跨模块重构、疑难问题和高风险变更 | `gpt-6.2-astra` / `high` | `opus` / `high` |
+| `medium` | 常规功能实现、测试和代码评审 | `gpt-6.2-sol` / `medium` | `sonnet` / `medium` |
+| `low` | 简单问答、文档整理、轻量分析和机械修改 | `gpt-6-luna` / `low` | `haiku` / `low` |
 
-Codex 在每次派发时读取当前映射。用户可在 Monitor 页的「模型强度配置」保存或恢复默认，AGY 可从 `agent_list_models(provider: "codex")` 返回的 `task_intensity_models` 查看生效值。例如，请求常规评审时传 `{"provider":"codex","task_intensity":"medium","prompt":"审查这个模块的变更"}` 并附上项目的绝对 `cwd`。仅传强度时，Claude Code 等其他 Provider 沿用自身模型设置。`reasoning_effort` 仍独立控制推理等级。
+用户可在 Monitor 的「模型配置」中按 Provider 保存或恢复三档配置，AGY 可从对应 Provider 的 `agent_list_models` 返回的 `task_intensity_models` 查看生效值。例如，请求常规评审时传 `{"provider":"codex","task_intensity":"medium","prompt":"审查这个模块的变更"}` 并附上项目的绝对 `cwd`。模型支持的 effort 取决于本地 CLI 和账号配置。当所选模型不支持 effort 时，可将对应档位设为「跟随默认」。
 
-映射保存在 `~/.gemini/config/agy-leader-model-config.json`，可通过 MCP Server 环境变量 `AGY_LEADER_MODEL_CONFIG_FILE` 指定路径。
+映射保存在 `~/.gemini/config/agy-leader-model-config.json`，可通过 MCP Server 环境变量 `AGY_LEADER_MODEL_CONFIG_FILE` 指定路径。旧版的三档模型读取时归入 Codex，推理强度沿用 CLI 默认值。
 
 ## 并行 worktree 流程
 
@@ -39,7 +39,7 @@ Codex 在每次派发时读取当前映射。用户可在 Monitor 页的「模�
 
 ## 查看追踪
 
-`agent_open_status` 打开实时侧栏，可切换同时运行的隔离链路。 `agent_open_monitor` 打开 Project 与 Session 大盘，可按项目、Provider、状态筛选、展开每轮四阶段记录，并查看 Git 结果与 worktree 标识。
+`agent_open_status` 打开实时侧栏，可切换同时运行的隔离链路。`agent_open_monitor` 打开 Monitor 概览，左侧按 Project 展开 Session，右侧显示各轮四阶段记录、执行步骤和 Git 结果。可按归档状态、Provider 和运行状态筛选，也可归档或恢复 Project 与 Session。
 
 追踪只记录通过本 MCP 发起的任务。历史默认保存在 `~/.gemini/config/agy-leader-traces.jsonl`，可用 `AGY_LEADER_TRACE_FILE` 覆盖。隔离目录默认使用 `~/.gemini/cache/agy-leader-worktrees`，可用 `AGY_LEADER_WORKTREE_DIR` 覆盖。若新变量未设置，仍兼容旧环境变量。面板通过 App-only 工具轮询，记录限于提示预览、路径、步骤和变更统计。
 

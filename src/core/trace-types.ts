@@ -47,6 +47,8 @@ export interface TurnTrace {
 export interface ProjectTrace {
   project_path: string;
   project_name: string;
+  archived?: boolean;
+  archived_at?: number;
   active_count: number;
   session_count: number;
   providers: string[];
@@ -59,9 +61,15 @@ export interface SessionTrace {
   session_key: string;
   project_path: string;
   project_name: string;
+  archived?: boolean;
+  archived_at?: number;
+  /** A direct session archive takes precedence over its project archive. */
+  archive_source?: "project" | "session";
+  project_archived?: true;
   provider: string;
   thread_id?: string;
   model?: string;
+  reasoning_effort?: string;
   isolated_worktree?: boolean;
   worktree_id?: string;
   turn_count: number;
@@ -81,6 +89,8 @@ export interface TraceSnapshot {
     active_count: number;
     project_count: number;
     session_count: number;
+    archived_project_count: number;
+    archived_session_count: number;
     turn_count: number;
     provider_counts: Record<string, number>;
     success_rate: number | null;
@@ -103,6 +113,8 @@ export interface TraceQuery {
   provider?: string;
   status?: TraceStatus;
   session_key?: string;
+  /** Defaults to active projects and sessions. */
+  archived?: "active" | "archived" | "all";
   /** Cap returned turn details across all sessions. Aggregates still cover all matches. */
   limit?: number;
   offset?: number;

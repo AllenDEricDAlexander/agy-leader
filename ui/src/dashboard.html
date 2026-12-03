@@ -19,106 +19,110 @@
       <div class="head-actions">
         <span class="connection" id="connection" role="status">连接中</span>
         <button class="button ghost" id="health-button" aria-controls="health-result" aria-expanded="false" type="button" disabled>运行诊断</button>
-        <button class="button ghost danger" id="clear-button" type="button" disabled>清空历史</button>
       </div>
     </header>
+    <div class="dashboard-nav" role="tablist" aria-label="Monitor 导航">
+      <button id="open-overview" type="button" role="tab" aria-selected="true" aria-controls="overview-view">概览</button>
+      <button id="open-models" type="button" role="tab" aria-selected="false" aria-controls="models-view" tabindex="-1">模型配置</button>
+    </div>
     <p class="notice" id="notice" role="status" hidden></p>
-    <p class="action-message" id="action-message" role="status" hidden></p>
-    <section class="diagnostics" id="health-result" aria-label="运行诊断结果" hidden>
-      <div class="health-head">
-        <h2>运行诊断</h2>
-        <button class="button ghost" id="close-health" type="button" title="收起诊断" aria-label="收起诊断"></button>
-      </div>
-      <div id="health-content" role="status"></div>
-    </section>
-    <section class="metrics" id="metrics" aria-label="全局概览" aria-busy="true"></section>
-    <section class="dashboard-block model-config" aria-labelledby="model-config-heading">
-      <div class="section-head">
-        <h2 id="model-config-heading">模型强度配置 <span class="pill provider">Codex</span></h2>
-      </div>
-      <p class="model-config-hint" id="model-config-hint">按任务强度选择 Codex 模型。保存后对后续调用生效，显式指定的模型优先。</p>
-      <form id="model-config-form" aria-describedby="model-config-hint">
-        <div class="model-config-fields">
-          <div class="model-config-field">
-            <label class="model-tier-label" for="model-high">高 <span>High</span></label>
-            <input id="model-high" name="high" placeholder="GPT-6.2-astra" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-high-hint">
-            <p class="model-tier-hint" id="model-high-hint">复杂架构与高风险变更</p>
+    <section id="overview-view" role="tabpanel" aria-labelledby="open-overview">
+      <section class="diagnostics" id="health-result" aria-label="运行诊断结果" hidden>
+        <div class="health-head">
+          <h2>运行诊断</h2>
+          <button class="button ghost" id="close-health" type="button" aria-label="收起诊断"></button>
+        </div>
+        <div id="health-content" role="status"></div>
+      </section>
+      <section class="metrics" id="metrics" aria-label="全局概览" aria-busy="true"></section>
+      <section class="dashboard-block trace-browser" aria-labelledby="trace-heading">
+        <div class="section-head">
+          <h2 id="trace-heading">调用记录</h2>
+        </div>
+        <div class="trace-toolbar">
+          <div class="segmented-control" id="archive-filters" role="group" aria-label="归档状态">
+            <button type="button" data-archive="active" aria-pressed="true" disabled>活跃</button>
+            <button type="button" data-archive="archived" aria-pressed="false" disabled>已归档 <span class="archive-scope-count" id="archived-count" hidden></span></button>
+            <button type="button" data-archive="all" aria-pressed="false" disabled>全部</button>
           </div>
-          <div class="model-config-field">
-            <label class="model-tier-label" for="model-medium">中 <span>Medium</span></label>
-            <input id="model-medium" name="medium" placeholder="gpt-6.2-sol" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-medium-hint">
-            <p class="model-tier-hint" id="model-medium-hint">常规实现与代码评审</p>
-          </div>
-          <div class="model-config-field">
-            <label class="model-tier-label" for="model-low">低 <span>Low</span></label>
-            <input id="model-low" name="low" placeholder="gpt-6-luna" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-low-hint">
-            <p class="model-tier-hint" id="model-low-hint">轻量分析与文档整理</p>
+          <div class="filters">
+            <label for="provider-filter">Provider
+              <span class="select-wrap">
+                <select id="provider-filter" disabled>
+                  <option value="">全部 Provider</option>
+                </select>
+              </span>
+            </label>
+            <label for="status-filter">运行状态
+              <span class="select-wrap">
+                <select id="status-filter" disabled>
+                  <option value="">全部状态</option>
+                  <option value="running">运行中</option>
+                  <option value="completed">已完成</option>
+                  <option value="failed">失败</option>
+                  <option value="cancelled">已取消</option>
+                </select>
+              </span>
+            </label>
+            <button class="button ghost" id="reset-filters" type="button" hidden>重置筛选</button>
           </div>
         </div>
-        <div class="model-config-footer">
-          <p class="model-config-status" id="model-config-status" role="status" aria-live="polite">连接后读取已保存的模型配置。</p>
-          <div class="inline">
-            <button class="button ghost" id="model-config-retry" type="button" disabled hidden>重新读取</button>
-            <button class="button ghost" id="model-config-reset" type="button" disabled>恢复默认</button>
-            <button class="button" id="model-config-save" type="submit" disabled>保存配置</button>
-          </div>
+        <p class="action-message" id="action-message" role="status" hidden></p>
+        <div class="trace-workspace">
+          <section class="trace-browser-pane" aria-labelledby="project-tree-heading">
+            <div class="trace-pane-head">
+              <h3 id="project-tree-heading" tabindex="-1">Project / Session</h3>
+              <p class="section-count" id="tree-count"></p>
+            </div>
+            <div id="project-tree" class="project-tree" aria-busy="true"></div>
+            <p class="trace-caption" id="projects-limit" hidden></p>
+            <nav class="pagination tree-pagination" id="session-pagination" aria-label="调用记录分页" hidden></nav>
+          </section>
+          <section class="trace-browser-pane session-detail" id="session-detail" aria-label="Session 详情" aria-busy="true"></section>
         </div>
-      </form>
+      </section>
     </section>
-    <section class="dashboard-block" aria-labelledby="projects-heading">
-      <div class="section-head">
-        <h2 id="projects-heading">Project <span class="section-count" id="project-count"></span></h2>
-        <button class="button ghost" id="reset-project" type="button" hidden>全部项目</button>
+    <section class="model-config" id="models-view" role="tabpanel" aria-labelledby="open-models" hidden>
+      <div class="model-config-header">
+        <h2 id="models-heading">模型配置</h2>
+        <p class="model-config-hint">按任务强度配置各 Provider 的模型 ID 与推理强度。保存后用于后续调用，调用时显式指定的值优先。</p>
       </div>
-      <div class="projects" id="projects"></div>
-      <p class="trace-caption" id="projects-limit" hidden></p>
-    </section>
-    <section class="dashboard-block" aria-labelledby="sessions-heading">
-      <div class="section-head">
-        <h2 id="sessions-heading">Session <span class="section-count" id="session-count"></span></h2>
+      <div class="segmented-control model-provider-tabs" id="model-provider-tabs" role="tablist" aria-label="Provider">
+        <button id="model-tab-codex" role="tab" aria-selected="true" aria-controls="model-panel-codex" type="button">Codex</button>
+        <button id="model-tab-claude-code" role="tab" aria-selected="false" aria-controls="model-panel-claude-code" type="button" tabindex="-1">Claude Code</button>
       </div>
-      <div class="filters">
-        <label>Project
-          <span class="select-wrap">
-            <select id="project-filter" aria-label="筛选 Project" disabled>
-              <option value="">全部项目</option>
-            </select>
-          </span>
-        </label>
-        <label>Provider
-          <span class="select-wrap">
-            <select id="provider-filter" aria-label="筛选 Provider" disabled>
-              <option value="">全部 Provider</option>
-            </select>
-          </span>
-        </label>
-        <label>状态
-          <span class="select-wrap">
-            <select id="status-filter" aria-label="筛选状态" disabled>
-              <option value="">全部状态</option>
-              <option value="running">运行中</option>
-              <option value="completed">已完成</option>
-              <option value="failed">失败</option>
-              <option value="cancelled">已取消</option>
-            </select>
-          </span>
-        </label>
-        <button class="button ghost" id="reset-filters" type="button" hidden>重置筛选</button>
-      </div>
-      <div class="sessions" id="sessions"></div>
-      <nav class="pagination" id="session-pagination" aria-label="Session 分页" hidden></nav>
+      <div id="model-panels"></div>
+      <template id="model-provider-form">
+        <form>
+          <div class="model-config-fields">
+            <fieldset class="model-config-field">
+              <legend class="model-tier-label">高 <span>High</span></legend>
+              <label>模型 ID<input name="high-model" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+              <label>推理强度<span class="select-wrap"><select name="high-effort" disabled></select></span></label>
+            </fieldset>
+            <fieldset class="model-config-field">
+              <legend class="model-tier-label">中 <span>Medium</span></legend>
+              <label>模型 ID<input name="medium-model" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+              <label>推理强度<span class="select-wrap"><select name="medium-effort" disabled></select></span></label>
+            </fieldset>
+            <fieldset class="model-config-field">
+              <legend class="model-tier-label">低 <span>Low</span></legend>
+              <label>模型 ID<input name="low-model" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+              <label>推理强度<span class="select-wrap"><select name="low-effort" disabled></select></span></label>
+            </fieldset>
+          </div>
+          <div class="model-config-footer">
+            <p class="model-config-status" role="status">连接后读取已保存的模型配置。</p>
+            <div class="inline">
+              <button class="button ghost model-config-retry" type="button" disabled hidden>重新读取</button>
+              <button class="button ghost model-config-reset" type="button" disabled>恢复默认</button>
+              <button class="button model-config-save" type="submit" disabled>保存配置</button>
+            </div>
+          </div>
+        </form>
+      </template>
     </section>
   </main>
-  <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
-    <form method="dialog">
-      <h2 id="clear-title">清空本地调用历史？</h2>
-      <p id="clear-description">已结束的追踪记录将从本地历史删除。运行中的任务会继续。</p>
-      <div class="dialog-actions">
-        <button class="button ghost" value="cancel" type="submit" autofocus>返回</button>
-        <button class="button destructive" value="clear" type="submit">清空历史</button>
-      </div>
-    </form>
-  </dialog>
   <!-- app-script -->
 </body>
 </html>

@@ -179,6 +179,112 @@ test("persists valid terminal rows, refreshes changed files, repairs a partial r
   expect((await writer.getTraceSnapshot()).active_traces[0]?.trace_id).toBe(active);
 }));
 
+test("filters archive views without losing active traces or independently archived sessions", () => withFixture(async (root) => {
+  const project = join(root, "project");
+  const other = join(root, "other");
+  await Promise.all([mkdir(project), mkdir(other)]);
+  const store = new TraceStore({ filePath: null });
+  const first = await store.begin(input(project, { thread_id: "first", model: "mock-model", reasoning_effort: "high" }));
+  await store.finish(first, { status: "completed" });
+  const running = await store.begin(input(project, { provider: "claude-code", thread_id: "second" }));
+  const outside = await store.begin(input(other, { thread_id: "outside" }));
+  await store.finish(outside, { status: "failed" });
+
+  await store.setSessionArchived("codex:first", true);
+  const initiallyArchived = await store.getTraceSnapshot({ archived: "archived" });
+  expect(initiallyArchived.projects[0]?.archived).toBeUndefined();
+  const firstArchive = initiallyArchived.sessions[0];
+  expect(firstArchive).toMatchObject({
+    session_key: "codex:first", archived: true, archive_source: "session", reasoning_effort: "high",
+  });
+  expect(typeof firstArchive?.archived_at).toBe("number");
+
+  await store.setProjectArchived(project, true);
+  await store.setSessionArchived("codex:first", true);
+  let active = await store.getTraceSnapshot();
+  expect(active.summary).toMatchObject({
+    archived_project_count: 1, archived_session_count: 2, project_count: 1, session_count: 1, turn_count: 1, active_count: 0,
+    provider_counts: { codex: 1 },
+  });
+  expect(active.active_traces).toEqual([]);
+  expect(active.latest_trace?.trace_id).toBe(outside);
+  const archived = await store.getTraceSnapshot({ archived: "archived", provider: "claude-code", status: "running", limit: 1 });
+  expect(archived.summary).toMatchObject({
+    archived_project_count: 1, archived_session_count: 2, project_count: 1, session_count: 1, turn_count: 1, active_count: 1,
+  });
+  expect(archived.active_traces[0]?.trace_id).toBe(running);
+  expect(archived.projects[0]).toMatchObject({ archived: true });
+  expect(archived.sessions[0]).toMatchObject({
+    archive_source: "project", archived: true, archived_at: archived.projects[0]?.archived_at, project_archived: true,
+  });
+  expect((await store.getTraceSnapshot({ archived: "archived", session_key: "codex:first" })).sessions[0])
+    .toMatchObject({ archive_source: "session", project_archived: true });
+
+  await store.finish(running, { status: "completed" });
+  const all = await store.getTraceSnapshot({ archived: "all", limit: 1, offset: 1 });
+  expect(all.summary).toMatchObject({ turn_count: 3, session_count: 3, archived_project_count: 1, archived_session_count: 2 });
+  expect(all.pagination).toMatchObject({ total_turns: 3, returned_turns: 1, has_more: true });
+
+  await store.setProjectArchived(project, false);
+  active = await store.getTraceSnapshot({ archived: "active", project_path: project });
+  expect(active.sessions.map((row) => row.session_key)).toEqual(["claude-code:second"]);
+  const stillArchived = await store.getTraceSnapshot({ archived: "archived" });
+  expect(stillArchived.summary).toMatchObject({ turn_count: 1, archived_project_count: 0, archived_session_count: 1 });
+  expect(stillArchived.sessions[0]).toMatchObject({ session_key: "codex:first", archived_at: firstArchive?.archived_at });
+  await store.setSessionArchived("codex:first", false);
+  expect((await store.getTraceSnapshot({ archived: "archived" })).summary).toMatchObject({ turn_count: 0, archived_session_count: 0 });
+}));
+
+test("persists archives alongside unchanged JSONL history and applies them to resumed sessions", () => withFixture(async (root) => {
+  const project = join(root, "project");
+  const other = join(root, "other");
+  await Promise.all([mkdir(project), mkdir(other)]);
+  const filePath = join(root, "traces.jsonl");
+  const store = new TraceStore({ filePath, maxRecords: 2 });
+  const reader = new TraceStore({ filePath, maxRecords: 2 });
+  await store.finish(await store.begin(input(project, { thread_id: "first" })), { status: "completed" });
+  await store.finish(await store.begin(input(other, { thread_id: "second" })), { status: "completed" });
+  expect((await reader.getTraceSnapshot()).summary.turn_count).toBe(2);
+  const unchanged = await readFile(filePath, "utf8");
+
+  await Promise.all([store.setProjectArchived(project, true), reader.setSessionArchived("codex:second", true)]);
+  expect(await readFile(filePath, "utf8")).toBe(unchanged);
+  const reopened = new TraceStore({ filePath, maxRecords: 2 });
+  expect((await reopened.getTraceSnapshot()).summary).toMatchObject({ turn_count: 0, archived_project_count: 1, archived_session_count: 2 });
+  await expect(reopened.setSessionArchived("codex:missing", true)).rejects.toThrow("Unknown trace session");
+
+  for (const threadId of ["third", "fourth"]) {
+    await store.finish(await store.begin(input(other, { thread_id: threadId })), { status: "completed" });
+  }
+  expect((await reopened.getTraceSnapshot()).summary).toMatchObject({ turn_count: 2, archived_project_count: 0, archived_session_count: 0 });
+
+  await store.finish(await store.begin(input(other, { thread_id: "second" })), { status: "completed" });
+  await store.finish(await store.begin(input(project, { thread_id: "first" })), { status: "completed" });
+  expect((await reopened.getTraceSnapshot({ archived: "archived" })).sessions.map((row) => row.archive_source).sort())
+    .toEqual(["project", "session"]);
+
+  await Promise.all([store.setProjectArchived(project, false), reader.setSessionArchived("codex:second", false)]);
+  expect((await reopened.getTraceSnapshot()).summary).toMatchObject({ turn_count: 2, archived_project_count: 0, archived_session_count: 0 });
+}));
+
+test("preserves an archive when a running turn receives its provider session key", () => withFixture(async (root) => {
+  const filePath = join(root, "traces.jsonl");
+  const store = new TraceStore({ filePath });
+  const running = await store.begin(input(root));
+  await store.setSessionArchived(running, true);
+  const initial = (await store.getTraceSnapshot({ archived: "archived" })).sessions[0];
+  expect(initial).toMatchObject({ session_key: running, archived: true });
+
+  emit(store, running, "codex", { type: "session", thread_id: "assigned" });
+  const current = (await store.getTraceSnapshot({ archived: "archived" })).sessions[0];
+  expect(current).toMatchObject({ session_key: "codex:assigned", archived: true, archived_at: initial?.archived_at });
+  await store.finish(running, { status: "completed" });
+  const reopened = new TraceStore({ filePath });
+  expect((await reopened.getTraceSnapshot()).summary.turn_count).toBe(0);
+  await reopened.setSessionArchived(running, false);
+  expect((await reopened.getTraceSnapshot()).sessions[0]?.session_key).toBe("codex:assigned");
+}));
+
 test("captures actual workspace Git audit and failed CLI stage through provider-independent callbacks", () => withFixture(async (root) => {
   git(root, "init", "-q");
   await writeFile(join(root, "tracked.txt"), "clean\n");
@@ -247,7 +353,7 @@ test("records a queued cancellation before contacting a provider and ignores unr
   }
 }));
 
-test("concurrent bridge processes recover an orphaned writer lock and compact without dropping extra rows", () => withFixture(async (root) => {
+test("concurrent bridge processes recover an orphaned lock and preserve retained traces and archives", () => withFixture(async (root) => {
   const filePath = join(root, "shared.jsonl");
   const orphan = Bun.spawn([process.execPath, "-e", ""]);
   await orphan.exited;
@@ -263,6 +369,7 @@ test("concurrent bridge processes recover an orphaned writer lock and compact wi
       const id = await traceStore.begin({ tool: "agent_ask", provider: "codex", thread_id: prefix + i, cwd, prompt: prefix + i, sandbox: "read-only" });
       await traceStore.finish(id, { status: "completed" });
     }
+    await traceStore.setSessionArchived("codex:" + prefix + "3", true);
     await traceStore.flush();
   `;
   const children = ["A", "B"].map((prefix) => Bun.spawn(
@@ -274,11 +381,12 @@ test("concurrent bridge processes recover an orphaned writer lock and compact wi
     expect(diagnostics).toBe("");
     expect(code).toBe(0);
   }));
-  const snapshot = await new TraceStore({ filePath }).getTraceSnapshot();
+  const reopened = new TraceStore({ filePath });
+  const snapshot = await reopened.getTraceSnapshot({ archived: "all" });
   expect(snapshot.summary.turn_count).toBe(7);
   expect(snapshot.summary.session_count).toBe(7);
-  expect(snapshot.sessions.some((row) => row.thread_id?.startsWith("A"))).toBe(true);
-  expect(snapshot.sessions.some((row) => row.thread_id?.startsWith("B"))).toBe(true);
+  expect(snapshot.summary.archived_session_count).toBe(2);
+  expect(snapshot.sessions.filter((row) => row.archived).map((row) => row.thread_id).sort()).toEqual(["A3", "B3"]);
 }));
 
 test("retains completed traces in memory when the configured file cannot be written", () => withFixture(async (root) => {

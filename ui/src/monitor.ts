@@ -8,6 +8,8 @@ type ToolArguments = Record<string, unknown>;
 interface MonitorOptions {
   name: string;
   limit: number;
+  overviewIncludesArchived?: boolean;
+  initialQuery?: TraceQuery;
   onReady?: () => void;
   onSnapshot: (visible: TraceSnapshot, all: TraceSnapshot) => void;
   onConnection: (connection: Connection) => void;
@@ -31,7 +33,7 @@ function applyTheme(context: McpUiHostContext | undefined): void {
 export function createMonitor(options: MonitorOptions) {
   const app = new App({ name: options.name, version: "0.3.0" });
   let state: Connection = "connecting";
-  let query: TraceQuery = {};
+  let query: TraceQuery = options.initialQuery ?? {};
   let revision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: AbortController | undefined;
@@ -59,7 +61,11 @@ export function createMonitor(options: MonitorOptions) {
   async function call(name: string, args: ToolArguments = {}, signal?: AbortSignal): Promise<unknown> {
     if (!ready || stopped) throw new Error("MCP App disconnected");
     const result = await app.callServerTool({ name, arguments: args }, { timeout: name === "agent_app_health" ? 15_000 : 8_000, signal });
-    if (result.isError) throw new Error("MCP tool failed");
+    if (result.isError) {
+      const error = result.structuredContent?.error;
+      const message = result.content.find((item) => item.type === "text")?.text;
+      throw new Error(typeof error === "string" ? error : message ?? "MCP tool failed");
+    }
     return result.structuredContent;
   }
 
@@ -71,9 +77,11 @@ export function createMonitor(options: MonitorOptions) {
     inFlight = aborter;
     let active = false;
     try {
-      const filtered = Boolean(query.project_path || query.provider || query.status || query.offset);
+      const overviewScope = options.overviewIncludesArchived ? "all" : "active";
+      const scope = query.archived ?? "active";
+      const filtered = Boolean(query.project_path || query.provider || query.status || query.offset || scope !== overviewScope);
       const limit = options.limit;
-      const all = call("agent_app_traces", { limit: filtered ? 1 : limit }, aborter.signal).then(traceSnapshot);
+      const all = call("agent_app_traces", { archived: overviewScope, limit: filtered ? 1 : limit }, aborter.signal).then(traceSnapshot);
       const visible = filtered ? call("agent_app_traces", { ...query, limit }, aborter.signal).then(traceSnapshot) : all;
       const [full, result] = await Promise.all([all, visible]);
       if (stopped || aborter.signal.aborted || current !== revision) return;

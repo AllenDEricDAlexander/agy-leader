@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { reasoningEffortOptions } from "../../core/model-config.ts";
 import type { AgentProvider } from "../../core/provider.ts";
 import type { ModelListResult, ProviderCapabilities, ProviderHealth, ThreadActionResult, ThreadInfo,
   TurnRequest, TurnResult, UnifiedEvent } from "../../core/types.ts";
@@ -13,7 +14,7 @@ const DEFAULT_GRACE_MS = 600;
 const MAX_LOCAL_SESSIONS = 2_000;
 const MIN_CLAUDE_VERSION = "2.1.259";
 const SESSION_UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const EFFORTS: readonly string[] = reasoningEffortOptions["claude-code"].filter(Boolean);
 const KNOWN_AUTH_METHODS = new Set(["claude.ai", "oauth_token", "api_key", "api_key_helper", "third_party", "none"]);
 const READ_TOOLS = "Read,Grep,Glob";
 const EDIT_TOOLS = `${READ_TOOLS},Edit,Write,NotebookEdit`;
@@ -145,7 +146,7 @@ export class ClaudeCodeProvider implements AgentProvider {
     if (!aliasNames.some(([alias]) => alias === defaultModel)) aliasNames.unshift([defaultModel, defaultModel]);
     return { provider: this.id, source: "config", default_model: defaultModel, default_reasoning_effort: defaultEffort,
       models: aliasNames.map(([id, display_name]) => ({ id, display_name, is_default: id === defaultModel,
-        reasoning_efforts: id === "haiku" ? [] : [...EFFORTS],
+        reasoning_efforts: [...EFFORTS],
         default_reasoning_effort: id === defaultModel ? defaultEffort : undefined })),
       warning: "Claude Code aliases and CLI effort options. Availability and accepted effort depend on the selected model and local account configuration." };
   }

@@ -13,13 +13,15 @@
 
 ## 按任务强度委派
 
-对 `agent_ask`、`agent_run_task` 和 `agent_start_task`，优先传 `task_intensity`，让插件按用户在 Monitor 页保存的配置选择 Codex 模型。仅在用户明确指定具体模型时传 `model` 覆盖。以下为出厂映射，当前映射可从 Codex 的 `agent_list_models` 结果读取。
+对 `agent_ask`、`agent_run_task` 和 `agent_start_task`，优先传 `provider` 与 `task_intensity`。插件根据目标 Provider 的档位分别补齐 `model` 与 `reasoning_effort`，显式传入的字段只覆盖对应字段。将 `reasoning_effort` 设为空字符串可跟随所选 Provider 的运行时默认值。省略 `task_intensity` 时，只转发显式提供的模型和 effort。
 
-- `high`（默认 `GPT-6.2-astra`）用于复杂架构设计、跨模块重构、疑难 Bug 深度排查和高风险变更。
-- `medium`（默认 `gpt-6.2-sol`）用于常规功能、中等规模修改、测试编写和常规代码评审。
-- `low`（默认 `gpt-6-luna`）用于简单问答、文档或注释整理、轻量只读分析和小范围机械修改。
+| 强度 | 适用任务 | Codex 出厂模型与 effort | Claude Code 出厂模型与 effort |
+| --- | --- | --- | --- |
+| `high` | 复杂架构、跨模块重构、疑难排查和高风险变更 | `gpt-6.2-astra` / `high` | `opus` / `high` |
+| `medium` | 常规实现、测试和代码评审 | `gpt-6.2-sol` / `medium` | `sonnet` / `medium` |
+| `low` | 简单问答、轻量分析和机械修改 | `gpt-6-luna` / `low` | `haiku` / `low` |
 
-Claude Code 等其他 Provider 在仅收到强度参数时使用自身模型设置。汇报时以 Provider 执行结果中的模型为准。
+在 Monitor 的「模型配置」视图可单独保存任一 Provider 或恢复其出厂值。用对应 Provider 的 `agent_list_models` 读取 `task_intensity_models`。如果本地 CLI 所选模型不支持 effort，将对应档位设为「跟随默认」。汇报采用 Provider 返回的实际模型和 effort。
 
 ## 并行写入与交付
 

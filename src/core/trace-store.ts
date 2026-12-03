@@ -1,8 +1,9 @@
-import { appendFile, mkdir, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { parseNdjsonBatch, truncateUtf8Bytes } from "./accelerator.ts";
+import { withFileWriteLock } from "./file-write-lock.ts";
 import { findGitWorktreeRoot } from "./git-audit.ts";
 import type { TelemetryRecord, TelemetrySink, TurnTelemetryOutcome } from "./telemetry-hook.ts";
 import type { ProjectTrace, SessionTrace, TraceQuery, TraceSnapshot, TraceStageName, TraceStageStatus, TraceTool, TurnTrace } from "./trace-types.ts";
@@ -19,7 +20,7 @@ const MAX_PAGE_BYTES = 2_000_000;
 const MAX_ACTIVE_TRACES = 24;
 const MAX_PROJECT_BYTES = 1_500_000;
 const MAX_SUMMARY_FILE_BYTES = 384_000;
-const WRITE_LOCK_TIMEOUT_MS = 2_000;
+const TRACE_WRITE_LOCK_ERROR = "Local trace file is locked by another MCP process.";
 const STAGES: readonly TraceStageName[] = ["agy_dispatch", "mcp_prepare", "cli_execute", "audit_return"];
 
 const stageSchema = z.object({
@@ -68,6 +69,15 @@ const completedTraceSchema = z.object({
 
 type CompletedTrace = z.infer<typeof completedTraceSchema>;
 
+const archiveEntriesSchema = z.array(z.tuple([z.string().min(1), z.number().int().nonnegative()]));
+const archiveSchema = z.object({ project: archiveEntriesSchema, session: archiveEntriesSchema });
+type ArchiveScope = "project" | "session";
+type TraceArchives = Record<ArchiveScope, Map<string, number>>;
+
+function emptyArchives(): TraceArchives {
+  return { project: new Map(), session: new Map() };
+}
+
 export interface TraceStoreOptions {
   /** null keeps history in memory without opening a file. */
   filePath?: string | null;
@@ -114,69 +124,6 @@ function isMissing(error: unknown): boolean {
   return errorCode(error) === "ENOENT";
 }
 
-function hasExited(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return errorCode(error) === "ESRCH";
-  }
-}
-
-async function reapAbandonedLock(path: string): Promise<void> {
-  const owners = await readdir(path).catch((error: unknown) => {
-    if (!isMissing(error)) throw error;
-    return [];
-  });
-  if (owners.length > 1) return;
-  const owner = owners[0];
-  if (owner) {
-    const pid = /^(\d+)-[0-9a-f-]{36}$/.exec(owner)?.[1];
-    if (!pid || !hasExited(Number(pid))) return;
-    await rm(join(path, owner), { force: true });
-  }
-  // A fresh owner always installs a nonempty directory, so this cannot remove
-  // a different process's lock even if it acquired between readdir and rmdir.
-  await rmdir(path).catch((error: unknown) => {
-    if (!isMissing(error) && !["EEXIST", "ENOTEMPTY", "EPERM"].includes(String(errorCode(error)))) throw error;
-  });
-}
-
-async function withWriteLock<T>(path: string, run: () => Promise<T>): Promise<T> {
-  const lock = `${path}.lock`;
-  const owner = `${process.pid}-${crypto.randomUUID()}`;
-  const candidate = `${lock}.${owner}`;
-  await mkdir(candidate, { mode: 0o700 });
-  try {
-    await writeFile(join(candidate, owner), "", { flag: "wx", mode: 0o600 });
-    const deadline = performance.now() + WRITE_LOCK_TIMEOUT_MS;
-    while (true) {
-      try {
-        // POSIX and Windows both refuse to replace a nonempty directory. It
-        // becomes a lock only once the unique owner marker is already present.
-        await rename(candidate, lock);
-        break;
-      } catch (error) {
-        if (!["EEXIST", "ENOTEMPTY", "EACCES", "EPERM"].includes(String(errorCode(error)))) throw error;
-        await reapAbandonedLock(lock);
-        if (performance.now() >= deadline) throw new Error("Local trace file is locked by another MCP process.");
-        await Bun.sleep(25);
-      }
-    }
-    try {
-      return await run();
-    } finally {
-      await rm(join(lock, owner), { force: true });
-      await rmdir(lock).catch((error: unknown) => {
-        if (!isMissing(error) && !["EEXIST", "ENOTEMPTY", "EPERM"].includes(String(errorCode(error)))) throw error;
-      });
-    }
-  } finally {
-    await rm(candidate, { recursive: true, force: true });
-  }
-}
-
 function parseRows(raw: string): { rows: CompletedTrace[]; repair: boolean } {
   let repair = raw.length > 0 && !raw.endsWith("\n");
   let values: unknown[];
@@ -216,6 +163,7 @@ export class JsonlTraceSink {
   readonly #maxRecords: number;
   #cache?: FileCache;
   #memory: CompletedTrace[] = [];
+  #archives = emptyArchives();
   #tail = Promise.resolve();
 
   constructor(options: TraceStoreOptions = {}) {
@@ -232,7 +180,7 @@ export class JsonlTraceSink {
       }
       const path = this.filePath;
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      await withWriteLock(path, async () => {
+      await withFileWriteLock(path, TRACE_WRITE_LOCK_ERROR, async () => {
         const file = await this.#readFile(path);
         const rows = [...file.rows.filter((item) => item.trace_id !== row.trace_id), row];
         this.#cache = undefined;
@@ -252,6 +200,46 @@ export class JsonlTraceSink {
     });
   }
 
+  archives(): Promise<TraceArchives> {
+    return this.#enqueue(() => this.#readArchives());
+  }
+
+  setArchived(scope: ArchiveScope, key: string, archived: boolean, localTraces: () => TurnTrace[]): Promise<void> {
+    return this.#enqueue(() => this.#changeArchives(async (archives) => {
+      const entries = archives[scope];
+      let target = key;
+      if (!entries.has(key)) {
+        const matches = (trace: TurnTrace) => archiveKey(trace, scope) === key || (scope === "session" && trace.trace_id === key);
+        const rows = this.filePath === null ? this.#memory : (await this.#readFile(this.filePath)).rows;
+        const trace = localTraces().find(matches) ?? rows.find(matches);
+        if (!trace) {
+          if (archived) throw new Error(`Unknown trace ${scope}: ${key}`);
+          return;
+        }
+        target = archiveKey(trace, scope);
+      }
+      if (entries.has(target) === archived) return;
+      const changed = new Map(entries);
+      if (archived) changed.set(target, Date.now());
+      else changed.delete(target);
+      return { ...archives, [scope]: changed };
+    }));
+  }
+
+  moveSessionArchive(from: string, to: string): Promise<void> {
+    return this.#enqueue(async () => {
+      if (!(await this.#readArchives()).session.has(from)) return;
+      await this.#changeArchives((archives) => {
+        const timestamp = archives.session.get(from);
+        if (timestamp === undefined) return;
+        const session = new Map(archives.session);
+        session.delete(from);
+        if (!session.has(to)) session.set(to, timestamp);
+        return { ...archives, session };
+      });
+    });
+  }
+
   clear(): Promise<void> {
     return this.#enqueue(async () => {
       if (this.filePath === null) {
@@ -260,7 +248,7 @@ export class JsonlTraceSink {
       }
       const path = this.filePath;
       if ((await this.#readFile(path)).signature === "missing") return;
-      await withWriteLock(path, async () => {
+      await withFileWriteLock(path, TRACE_WRITE_LOCK_ERROR, async () => {
         this.#cache = undefined;
         await this.#replace(path, "");
       });
@@ -295,6 +283,34 @@ export class JsonlTraceSink {
       if (!isMissing(error)) throw error;
       return this.#cache = { signature: "missing", rows: [], repair: false };
     }
+  }
+
+  async #readArchives(): Promise<TraceArchives> {
+    if (this.filePath === null) return this.#archives;
+    try {
+      const raw = await readFile(`${this.filePath}.archive.json`, "utf8");
+      const parsed = archiveSchema.parse(JSON.parse(raw));
+      return { project: new Map(parsed.project), session: new Map(parsed.session) };
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      return emptyArchives();
+    }
+  }
+
+  async #changeArchives(change: (archives: TraceArchives) => TraceArchives | undefined | Promise<TraceArchives | undefined>): Promise<void> {
+    const path = this.filePath;
+    const update = async () => {
+      const next = await change(await this.#readArchives());
+      if (!next) return;
+      if (path === null) {
+        this.#archives = next;
+      } else {
+        await this.#replace(`${path}.archive.json`, JSON.stringify({ project: [...next.project], session: [...next.session] }) + "\n");
+      }
+    };
+    if (path === null) return update();
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await withFileWriteLock(path, TRACE_WRITE_LOCK_ERROR, update);
   }
 
   async #replace(path: string, text: string): Promise<void> {
@@ -414,7 +430,26 @@ function detailPage(turns: TurnTrace[], offset: number, limit: number): TurnTrac
   return page;
 }
 
-function aggregate(turns: TurnTrace[], offset: number, limit: number): TraceSnapshot {
+function archiveKey(trace: TurnTrace, scope: ArchiveScope): string {
+  return scope === "project" ? trace.project_path : trace.session_key;
+}
+
+function sessionArchive(trace: TurnTrace, archives: TraceArchives): Pick<SessionTrace, "archived" | "archived_at" | "archive_source" | "project_archived"> {
+  const sessionAt = archives.session.get(trace.session_key);
+  const projectAt = archives.project.get(trace.project_path);
+  if (sessionAt !== undefined) {
+    return {
+      archived: true, archived_at: sessionAt, archive_source: "session",
+      ...(projectAt === undefined ? {} : { project_archived: true as const }),
+    };
+  }
+  if (projectAt !== undefined) return { archived: true, archived_at: projectAt, archive_source: "project", project_archived: true };
+  return {};
+}
+
+type ArchiveCounts = Pick<TraceSnapshot["summary"], "archived_project_count" | "archived_session_count">;
+
+function aggregate(turns: TurnTrace[], offset: number, limit: number, archives: TraceArchives, archiveCounts: ArchiveCounts): TraceSnapshot {
   const sessions = new Map<string, TurnTrace[]>();
   const selectedSessions = new Map<string, TurnTrace[]>();
   const projects = new Map<string, TurnTrace[]>();
@@ -442,9 +477,11 @@ function aggregate(turns: TurnTrace[], offset: number, limit: number): TraceSnap
   for (const [path, rows] of projects) {
     const [latest] = rows;
     if (!latest) continue;
+    const archivedAt = archives.project.get(path);
     projectRows.push({
       project_path: path,
       project_name: latest.project_name,
+      ...(archivedAt === undefined ? {} : { archived: true, archived_at: archivedAt }),
       active_count: rows.filter((turn) => turn.status === "running").length,
       session_count: new Set(rows.map((turn) => turn.session_key)).size,
       providers: [...new Set(rows.map((turn) => turn.provider))].sort(),
@@ -457,13 +494,16 @@ function aggregate(turns: TurnTrace[], offset: number, limit: number): TraceSnap
     const [latest] = rows;
     const details = selectedSessions.get(key);
     if (!latest || !details) continue;
+    const modeled = rows.find((turn) => turn.model) ?? latest;
     sessionRows.push({
       session_key: key,
       project_path: latest.project_path,
       project_name: latest.project_name,
+      ...sessionArchive(latest, archives),
       provider: latest.provider,
       thread_id: latest.thread_id,
-      model: rows.find((turn) => turn.model)?.model,
+      model: modeled.model,
+      reasoning_effort: modeled.reasoning_effort,
       isolated_worktree: latest.isolated_worktree,
       worktree_id: latest.worktree_id,
       turn_count: rows.length,
@@ -493,6 +533,7 @@ function aggregate(turns: TurnTrace[], offset: number, limit: number): TraceSnap
       active_count: active.length,
       project_count: projects.size,
       session_count: sessions.size,
+      ...archiveCounts,
       turn_count: turns.length,
       provider_counts: Object.fromEntries(providerCounts),
       success_rate: finished ? completed / finished : null,
@@ -585,8 +626,7 @@ export class TraceStore implements TelemetrySink {
         this.bindWorktree(trace.trace_id, event.worktree_id);
         break;
       case "session":
-        trace.thread_id = event.thread_id;
-        trace.session_key = `${trace.provider}:${event.thread_id}`;
+        this.#setThread(trace, event.thread_id);
         if (event.turn_id) trace.turn_id = event.turn_id;
         if (event.model) trace.model = event.model;
         if (event.reasoning_effort) trace.reasoning_effort = event.reasoning_effort;
@@ -627,8 +667,7 @@ export class TraceStore implements TelemetrySink {
     if (!trace) return this.#saving.get(traceId) ?? Promise.resolve();
     const result = outcome.result;
     if (result) {
-      trace.thread_id = result.thread_id;
-      trace.session_key = `${trace.provider}:${result.thread_id}`;
+      this.#setThread(trace, result.thread_id);
       trace.turn_id = result.turn_id;
       trace.model = result.model;
       trace.reasoning_effort = result.reasoning_effort ?? trace.reasoning_effort;
@@ -668,19 +707,34 @@ export class TraceStore implements TelemetrySink {
     const filterPath = path ? await realpath(path).catch(() => resolve(path)) : undefined;
     const now = Date.now();
     const active = [...this.#active.values()].map((trace) => copyAtTime(trace, now));
-    const persisted = await this.#sink.history().catch(() => {
-      this.#warnStorage();
-      return [];
-    });
+    const [persisted, archives] = await Promise.all([
+      this.#sink.history().catch(() => {
+        this.#warnStorage();
+        return [];
+      }),
+      this.#sink.archives().catch(() => {
+        this.#warnStorage();
+        return emptyArchives();
+      }),
+    ]);
     const history = new Map(persisted.map((trace) => [trace.trace_id, trace]));
     for (const row of this.#unsaved.values()) history.set(row.trace_id, row);
     const recent = [...history.values()].reverse().sort((a, b) => b.finished_at - a.finished_at).slice(0, this.#maxRecords);
     const all = new Map(active.map((trace) => [trace.trace_id, trace]));
     for (const row of recent) all.set(row.trace_id, structuredClone(row));
-    const filtered = [...all.values()].filter((trace) =>
-      (!filterPath || trace.project_path === filterPath) &&
-      (!query.provider || trace.provider === query.provider) &&
-      (!query.session_key || trace.session_key === query.session_key));
+    const archivedProjects = new Set<string>();
+    const archivedSessions = new Set<string>();
+    const archiveFilter = query.archived ?? "active";
+    const filtered = [...all.values()].filter((trace) => {
+      const projectArchived = archives.project.has(trace.project_path);
+      const sessionArchived = projectArchived || archives.session.has(trace.session_key);
+      if (projectArchived) archivedProjects.add(trace.project_path);
+      if (sessionArchived) archivedSessions.add(trace.session_key);
+      return (archiveFilter === "all" || sessionArchived === (archiveFilter === "archived")) &&
+        (!filterPath || trace.project_path === filterPath) &&
+        (!query.provider || trace.provider === query.provider) &&
+        (!query.session_key || trace.session_key === query.session_key);
+    });
     filtered.sort((a, b) => b.started_at - a.started_at || recency(b) - recency(a));
     const latest = new Map<string, TurnTrace>();
     for (const trace of filtered) if (!latest.has(trace.session_key)) latest.set(trace.session_key, trace);
@@ -689,7 +743,34 @@ export class TraceStore implements TelemetrySink {
       ? Math.max(1, Math.min(Math.trunc(query.limit), MAX_PAGE_SIZE))
       : DEFAULT_PAGE_SIZE;
     const offset = Number.isFinite(query.offset) && query.offset !== undefined ? Math.max(0, Math.trunc(query.offset)) : 0;
-    return aggregate(matching, offset, limit);
+    return aggregate(matching, offset, limit, archives, {
+      archived_project_count: archivedProjects.size,
+      archived_session_count: archivedSessions.size,
+    });
+  }
+
+  async setProjectArchived(projectPath: string, archived: boolean): Promise<void> {
+    const path = await realpath(projectPath).catch(() => resolve(projectPath));
+    await this.#setArchived("project", path, archived);
+  }
+
+  setSessionArchived(sessionKey: string, archived: boolean): Promise<void> {
+    return this.#setArchived("session", sessionKey, archived);
+  }
+
+  #setArchived(scope: ArchiveScope, key: string, archived: boolean): Promise<void> {
+    return this.#sink.setArchived(scope, key, archived, () =>
+      [...this.#active.values(), ...this.#unsaved.values()]);
+  }
+
+  #setThread(trace: TurnTrace, threadId: string): void {
+    const previous = trace.session_key;
+    trace.thread_id = threadId;
+    trace.session_key = `${trace.provider}:${threadId}`;
+    if (previous === trace.trace_id) {
+      // A provider may report the session identity after its running turn is archived.
+      void this.#sink.moveSessionArchive(previous, trace.session_key).catch(() => this.#warnStorage());
+    }
   }
 
   async clearHistory(): Promise<void> {
