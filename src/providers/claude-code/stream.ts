@@ -3,6 +3,14 @@ import type { Phase, UnifiedEvent } from "../../core/types.ts";
 const MAX_FRAME_CHARS = 16 * 1024 * 1024;
 const READ_TOOLS = new Set(["Read", "Grep", "Glob"]);
 const WRITE_TOOLS = new Set(["Edit", "Write", "NotebookEdit", "MultiEdit"]);
+const API_ERRORS = new Set(["authentication_failed", "billing_error", "rate_limit", "invalid_request", "server_error", "cloud_credential_error"]);
+const TERMINAL_REASONS = new Set(["api_error", "authentication_failed", "billing_error", "rate_limit", "invalid_request", "server_error"]);
+
+function apiError(code: string): string {
+  return code === "authentication_failed"
+    ? "Claude Code authentication_failed. Check claude auth login or ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN in the MCP environment or user settings.json."
+    : `Claude Code reported ${code}.`;
+}
 
 export function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -76,7 +84,21 @@ export class ClaudeStream {
     if (reportedId && reportedId.toLowerCase() !== this.#identity.threadId.toLowerCase()) {
       throw new Error("Claude Code returned an unexpected session ID.");
     }
-    if (reportedId && !record.parent_tool_use_id) this.#announce(record);
+    if (type === "assistant" && record.is_api_error_message === true && !record.parent_tool_use_id) {
+      const code = nonempty(record.error);
+      if (code === "authentication_failed" || !this.#resultError) {
+        this.#resultError = code && API_ERRORS.has(code) ? apiError(code) : "Claude Code reported an API error.";
+      }
+      this.#lastText = "";
+      this.#resultText = undefined;
+      return true;
+    }
+    // A failed result's model, effort and private diagnostic text are not session metadata.
+    const terminalReason = nonempty(record.terminal_reason);
+    const failedResult = type === "result" && (record.is_error === true || record.subtype !== "success" ||
+      (terminalReason !== undefined && TERMINAL_REASONS.has(terminalReason)));
+    if (this.#resultError && type !== "result") return true;
+    if (reportedId && !record.parent_tool_use_id && !failedResult && !this.#resultError) this.#announce(record);
     if (type === "assistant" && !record.parent_tool_use_id) this.#assistant(record);
     if (type === "stream_event" && !record.parent_tool_use_id) this.#streamEvent(record.event);
     if (type === "result") this.#result(record);
@@ -128,11 +150,19 @@ export class ClaudeStream {
 
   #result(record: Record<string, unknown>): void {
     this.#seenResult = true;
-    this.#resultText = typeof record.result === "string" ? record.result : undefined;
     const subtype = nonempty(record.subtype);
-    this.#resultError = record.is_error === true || subtype !== "success"
-      ? `Claude Code reported ${subtype?.match(/^error_[a-z_]{1,64}$/)?.[0] ?? "a failed result"}.`
-      : undefined;
+    const reason = nonempty(record.terminal_reason);
+    if (this.#resultError || record.is_error === true || subtype !== "success" || (reason && TERMINAL_REASONS.has(reason))) {
+      if (reason === "authentication_failed" || (reason === "api_error" && record.api_error_status === 401)) {
+        this.#resultError = apiError("authentication_failed");
+      }
+      this.#resultError ??= reason && TERMINAL_REASONS.has(reason) ? apiError(reason)
+        : `Claude Code reported ${subtype?.match(/^error_[a-z_]{1,64}$/)?.[0] ?? "a failed result"}.`;
+      this.#lastText = "";
+      this.#resultText = undefined;
+      return;
+    }
+    this.#resultText = typeof record.result === "string" ? record.result : undefined;
   }
 
   #setPhase(phase: Phase): void {

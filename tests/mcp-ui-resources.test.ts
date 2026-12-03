@@ -60,7 +60,8 @@ async function withServer(providers: AgentProvider[], run: (client: Client) => P
 
 test("MCP routes Claude stream-json subprocess turns into one app session without usage or cost data", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "agent-app-claude-flow-"));
-  const claude = new ClaudeCodeProvider({ command: [process.execPath, join(import.meta.dir, "fixtures/mock-claude.ts")] });
+  const claude = new ClaudeCodeProvider({ command: [process.execPath, join(import.meta.dir, "fixtures/mock-claude.ts")],
+    env: { PATH: process.env.PATH, HOME: cwd, USERPROFILE: cwd, CLAUDE_CONFIG_DIR: join(cwd, "user-config") } });
   try {
     await withServer([new MockProvider("codex"), claude], async (client) => {
       const first = await call(client, "agent_ask", { provider: "claude-code", cwd, prompt: "first review" });

@@ -1,8 +1,10 @@
-import { resolve } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { AgentProvider } from "../../core/provider.ts";
 import type { ModelListResult, ProviderCapabilities, ProviderHealth, ThreadActionResult, ThreadInfo,
   TurnRequest, TurnResult, UnifiedEvent } from "../../core/types.ts";
-import { discoverClaude } from "./discovery.ts";
+import { claudeRuntimeConfig, discoverClaude, type ClaudeUserSettings } from "./discovery.ts";
 import { ClaudeStream, nonempty, object } from "./stream.ts";
 
 const DEFAULT_IDLE_MS = 120_000;
@@ -109,33 +111,37 @@ export class ClaudeCodeProvider implements AgentProvider {
     let command: string[] | undefined;
     try {
       command = await this.#findCommand();
-      const version = await this.#probe(command, ["--version"]);
+      const config = await claudeRuntimeConfig(this.#env);
+      const version = await this.#probe(command, ["--version"], config.env);
       const number = version.stdout.match(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/)?.[0];
       if (version.code !== 0 || !number) throw new Error("Claude Code --version did not report a version.");
       const [major = 0, minor = 0, patch = 0] = number.split(/[.+-]/).slice(0, 3).map(Number);
       if (major < 2 || (major === 2 && (minor < 1 || (minor === 1 && patch < 259)))) {
         return { healthy: false, binary_path: command[0], message: `Claude Code ${number} is installed. Update to ${MIN_CLAUDE_VERSION} or later for unattended permission controls.` };
       }
-      const auth = await this.#probe(command, ["auth", "status", "--json"]);
+      const auth = await this.#withSettings(config, (settings) => this.#probe(command!,
+        ["--restricted", "--safe-mode", ...settings, "auth", "status", "--json"], config.env));
       let status: Record<string, unknown> | undefined;
       try { status = object(JSON.parse(auth.stdout)); } catch { /* Only JSON auth status is supported. */ }
-      if ((auth.code !== 0 && auth.code !== 1) || typeof status?.loggedIn !== "boolean") {
+      if ((auth.code !== 0 && auth.code !== 1) || (auth.code !== 1 && typeof status?.loggedIn !== "boolean")) {
         throw new Error("Claude Code did not report authentication status.");
       }
-      const method = nonempty(status.authMethod);
-      return { healthy: auth.code === 0 && status.loggedIn, binary_path: command[0], authenticated: status.loggedIn,
+      const method = nonempty(status?.authMethod);
+      const authenticated = auth.code === 0 && status?.loggedIn === true;
+      return { healthy: authenticated, binary_path: command[0], authenticated,
         auth_mode: method && KNOWN_AUTH_METHODS.has(method) ? method : undefined,
-        message: auth.code === 0 && status.loggedIn ? `Claude Code ${number} is ready.` : `Claude Code ${number} is installed. Run claude auth login to authenticate.` };
+        message: authenticated ? `Claude Code ${number} is ready.` : `Claude Code ${number} is installed. Run claude auth login, or configure ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN in the MCP environment or user settings.json (~/.claude/settings.json or $CLAUDE_CONFIG_DIR/settings.json).` };
     } catch (error) {
       return { healthy: false, binary_path: command?.[0], message: error instanceof Error ? error.message : "Claude Code health check failed." };
     }
   }
 
   async listModels(): Promise<ModelListResult> {
+    const config = await claudeRuntimeConfig(this.#env);
     const aliasNames: [string, string][] = [["default", "Claude Code runtime default"],
       ["fable", "Claude Fable"], ["opus", "Claude Opus"], ["sonnet", "Claude Sonnet"], ["haiku", "Claude Haiku"]];
-    const defaultModel = this.#env.ANTHROPIC_MODEL?.trim() || this.#env.ANTHROPIC_DEFAULT_MODEL?.trim() || "default";
-    const defaultEffort = EFFORTS.find((effort) => effort === this.#env.CLAUDE_CODE_EFFORT_LEVEL);
+    const defaultModel = config.model?.trim() || "default";
+    const defaultEffort = EFFORTS.find((effort) => effort === config.effortLevel);
     if (!aliasNames.some(([alias]) => alias === defaultModel)) aliasNames.unshift([defaultModel, defaultModel]);
     return { provider: this.id, source: "config", default_model: defaultModel, default_reasoning_effort: defaultEffort,
       models: aliasNames.map(([id, display_name]) => ({ id, display_name, is_default: id === defaultModel,
@@ -229,11 +235,29 @@ export class ClaudeCodeProvider implements AgentProvider {
     try { return await this.#discovery; } finally { this.#discovery = undefined; }
   }
 
-  async #probe(command: string[], args: string[]): Promise<{ code: number; stdout: string }> {
-    const child = Bun.spawn([...command, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore",
-      env: this.#env, timeout: this.#probeTimeoutMs, killSignal: "SIGKILL", maxBuffer: 128 * 1024 });
-    const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-    return { code, stdout };
+  async #probe(command: string[], args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number; stdout: string }> {
+    try {
+      const child = Bun.spawn([...command, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore",
+        env, timeout: this.#probeTimeoutMs, killSignal: "SIGKILL", maxBuffer: 128 * 1024 });
+      const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+      return { code, stdout };
+    } catch {
+      throw new Error("Claude Code status probe failed. Check the CLI installation and authentication configuration.");
+    }
+  }
+
+  async #withSettings<T>(config: ClaudeUserSettings, run: (args: string[]) => Promise<T>): Promise<T> {
+    if (!config.apiKeyHelper) return run([]);
+    // Helpers can contain embedded credentials. Only a private file path belongs in argv.
+    let directory: string | undefined;
+    try {
+      directory = await mkdtemp(join(tmpdir(), "agy-leader-claude-"));
+      const path = join(directory, "settings.json");
+      await writeFile(path, JSON.stringify({ apiKeyHelper: config.apiKeyHelper }), { flag: "wx", mode: 0o600 });
+      return await run(["--settings", path]);
+    } finally {
+      if (directory) await rm(directory, { recursive: true, force: true });
+    }
   }
 
   async #withThread<T>(thread: string, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
@@ -282,16 +306,34 @@ export class ClaudeCodeProvider implements AgentProvider {
 
   async #run(command: string[], req: TurnRequest, operation: CliOperation,
     emit: (event: UnifiedEvent) => void, started: number, idleMs: number): Promise<TurnResult> {
+    const config = await claudeRuntimeConfig(this.#env);
+    // Claude's effort environment variable takes precedence over --effort.
+    if (req.reasoning_effort) config.env.CLAUDE_CODE_EFFORT_LEVEL = req.reasoning_effort;
+    return this.#withSettings(config, (settings) => this.#runConfigured(command, req, operation, emit, started, idleMs, config.env, settings));
+  }
+
+  async #runConfigured(command: string[], req: TurnRequest, operation: CliOperation,
+    emit: (event: UnifiedEvent) => void, started: number, idleMs: number,
+    env: NodeJS.ProcessEnv, settings: string[]): Promise<TurnResult> {
     const { controller, threadId, turnId } = operation;
     const { signal } = controller;
+    signal.throwIfAborted();
     const cwd = resolve(req.cwd);
     const stream = new ClaudeStream({ threadId, turnId, model: req.model ?? "unknown", effort: req.reasoning_effort }, (event) => {
       if (event.type === "session") this.#remember(threadId, cwd);
       if (!signal.aborted) emit(event);
     });
-    const child = Bun.spawn([...command, ...subprocessArgs(req, threadId)], {
-      cwd, env: this.#env, stdin: new TextEncoder().encode(req.prompt), stdout: "pipe", stderr: "ignore",
-    });
+    const spawn = () => {
+      try {
+        return Bun.spawn([...command, ...subprocessArgs(req, threadId), ...settings], {
+          cwd, env, stdin: new TextEncoder().encode(req.prompt), stdout: "pipe", stderr: "ignore",
+        });
+      } catch {
+        // Runtime spawn errors may echo command arguments or environment values.
+        throw new Error("Claude Code process failed to start. Check the CLI installation and working directory.");
+      }
+    };
+    const child = spawn();
     const reader = child.stdout.getReader();
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
