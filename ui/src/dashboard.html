@@ -9,23 +9,40 @@
 <body>
   <main class="shell dashboard">
     <header class="page-head">
-      <div>
-        <h1>AGY Leader · Monitor</h1>
-        <p class="subheading">本地 Project 与 Session 调用记录</p>
+      <div class="brand">
+        <svg class="brand-mark" width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true" focusable="false">
+          <rect x=".5" y=".5" width="39" height="39" rx="11" fill="var(--ink)" stroke="var(--line)"/>
+          <g stroke="var(--panel)" stroke-width="1.5" stroke-linejoin="round">
+            <path d="M20 13v5m-9 7v-3.5l9-4 9 4V25"/>
+            <rect x="15.5" y="7" width="9" height="7" rx="2" fill="var(--accent)"/>
+            <rect x="6.5" y="24" width="9" height="8" rx="2" fill="var(--positive)"/>
+            <rect x="24.5" y="24" width="9" height="8" rx="2" fill="var(--warning)"/>
+          </g>
+        </svg>
+        <div>
+          <h1>AGY Leader <span class="view-tag">Monitor</span></h1>
+          <p class="subheading">本地 Project 与 Session 调用记录</p>
+        </div>
       </div>
       <div class="head-actions">
         <span class="connection" id="connection" role="status">连接中</span>
-        <button class="button ghost" id="health-button" type="button" disabled>运行诊断</button>
+        <button class="button ghost" id="health-button" aria-controls="health-result" aria-expanded="false" type="button" disabled>运行诊断</button>
         <button class="button ghost danger" id="clear-button" type="button" disabled>清空历史</button>
       </div>
     </header>
     <p class="notice" id="notice" role="status" hidden></p>
     <p class="action-message" id="action-message" role="status" hidden></p>
-    <section class="diagnostics" id="health-result" aria-label="运行诊断结果" hidden></section>
+    <section class="diagnostics" id="health-result" aria-label="运行诊断结果" hidden>
+      <div class="health-head">
+        <h2>运行诊断</h2>
+        <button class="button ghost" id="close-health" type="button" title="收起诊断" aria-label="收起诊断"></button>
+      </div>
+      <div id="health-content" role="status"></div>
+    </section>
     <section class="metrics" id="metrics" aria-label="全局概览" aria-busy="true"></section>
     <section class="dashboard-block" aria-labelledby="projects-heading">
       <div class="section-head">
-        <h2 id="projects-heading">Project</h2>
+        <h2 id="projects-heading">Project <span class="section-count" id="project-count"></span></h2>
         <button class="button ghost" id="reset-project" type="button" hidden>全部项目</button>
       </div>
       <div class="projects" id="projects"></div>
@@ -33,21 +50,35 @@
     </section>
     <section class="dashboard-block" aria-labelledby="sessions-heading">
       <div class="section-head">
-        <h2 id="sessions-heading">Session</h2>
-        <span class="muted" id="session-count"></span>
+        <h2 id="sessions-heading">Session <span class="section-count" id="session-count"></span></h2>
       </div>
       <div class="filters">
-        <label>Project <select id="project-filter" aria-label="筛选 Project" disabled><option value="">全部项目</option></select></label>
-        <label>Provider <select id="provider-filter" aria-label="筛选 Provider" disabled><option value="">全部 Provider</option></select></label>
-        <label>状态
-          <select id="status-filter" aria-label="筛选状态" disabled>
-            <option value="">全部状态</option>
-            <option value="running">运行中</option>
-            <option value="completed">已完成</option>
-            <option value="failed">失败</option>
-            <option value="cancelled">已取消</option>
-          </select>
+        <label>Project
+          <span class="select-wrap">
+            <select id="project-filter" aria-label="筛选 Project" disabled>
+              <option value="">全部项目</option>
+            </select>
+          </span>
         </label>
+        <label>Provider
+          <span class="select-wrap">
+            <select id="provider-filter" aria-label="筛选 Provider" disabled>
+              <option value="">全部 Provider</option>
+            </select>
+          </span>
+        </label>
+        <label>状态
+          <span class="select-wrap">
+            <select id="status-filter" aria-label="筛选状态" disabled>
+              <option value="">全部状态</option>
+              <option value="running">运行中</option>
+              <option value="completed">已完成</option>
+              <option value="failed">失败</option>
+              <option value="cancelled">已取消</option>
+            </select>
+          </span>
+        </label>
+        <button class="button ghost" id="reset-filters" type="button" hidden>重置筛选</button>
       </div>
       <div class="sessions" id="sessions"></div>
       <nav class="pagination" id="session-pagination" aria-label="Session 分页" hidden></nav>

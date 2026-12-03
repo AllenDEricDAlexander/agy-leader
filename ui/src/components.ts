@@ -15,6 +15,48 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ""
   return node;
 }
 
+const iconPaths = {
+  back: "m11 5-7 7 7 7M4 12h16",
+  activity: "M3 12h4l3-8 4 16 3-8h4",
+  folder: "M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z",
+  layers: "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5",
+  network: "M12 7v5M5 17v-5h14v5M9 3h6v4H9V3ZM2 17h6v4H2v-4Zm14 0h6v4h-6v-4Z",
+  check: "m5 12 4 4L19 6",
+  clock: "M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  close: "m6 6 12 12M6 18 18 6",
+  reset: "M3 10a9 9 0 1 1 2 8M3 4v6h6",
+  chevron: "m6 9 6 6 6-6",
+  copy: "M9 9h12v12H9V9ZM15 9V3H3v12h6",
+  stop: "M7 7h10v10H7V7Z",
+  trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+  diagnostic: "m9 3-6 9h7l-1 9 12-13h-8l2-5H9Z",
+  trace: "M4 5h6l4 14h6M4 19h5l6-14h5",
+  loading: "M21 12a9 9 0 1 1-9-9",
+} as const;
+
+export type IconName = keyof typeof iconPaths;
+
+/** Fixed local paths keep icon construction independent of provider content. */
+export function icon(name: IconName, size = 14): SVGSVGElement {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.7");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(namespace, "path");
+  path.setAttribute("d", iconPaths[name]);
+  svg.append(path);
+  return svg;
+}
+
 const providerNames: Record<string, string> = { codex: "Codex", "claude-code": "Claude Code" };
 const statusNames: Record<TraceStatus, string> = { running: "运行中", completed: "已完成", failed: "失败", cancelled: "已取消" };
 const phaseNames: Record<Phase, string> = { connecting: "连接中", thinking: "思考中", coding: "编辑中", executing: "执行中", completed: "已完成", failed: "失败" };
@@ -51,7 +93,9 @@ export function statusPill(value: TraceStatus): HTMLElement {
 }
 
 export function providerPill(value: string): HTMLElement {
-  return el("span", "pill provider", providerName(value));
+  const pill = el("span", "pill provider", providerName(value));
+  pill.dataset.provider = value;
+  return pill;
 }
 
 export function worktreePill(trace: Pick<TurnTrace, "isolated_worktree" | "worktree_id">): HTMLElement | undefined {
@@ -64,9 +108,12 @@ export function worktreePill(trace: Pick<TurnTrace, "isolated_worktree" | "workt
   return pill;
 }
 
-export function empty(title: string, hint?: string): HTMLElement {
+export function empty(title: string, hint?: string, kind: "folder" | "layers" | "trace" | "loading" = "trace"): HTMLElement {
   const box = el("div", "empty");
-  box.append(el("strong", "", title));
+  box.dataset.kind = kind;
+  const visual = el("span", "empty-icon");
+  visual.append(icon(kind, 20));
+  box.append(visual, el("strong", "", title));
   if (hint) box.append(el("p", "", hint));
   return box;
 }
@@ -108,6 +155,8 @@ export function stageLine(trace: TurnTrace): HTMLOListElement {
     if (trace.active_stage === stage) item.setAttribute("aria-current", "step");
     const dot = el("span", "stage-dot");
     dot.setAttribute("aria-hidden", "true");
+    if (timing.status === "done") dot.append(icon("check", 9));
+    if (timing.status === "failed") dot.append(icon("close", 9));
     item.append(dot, el("span", "stage-label", label), el("span", "duration", elapsed));
     line.append(item);
   }

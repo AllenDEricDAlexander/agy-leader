@@ -1,5 +1,5 @@
 import type { TraceSnapshot, TurnTrace } from "../../src/core/trace-types.ts";
-import { byId, detailSection, duration, el, empty, feedback, fileList, phaseName, providerName, providerPill, renderConnection, replaceKeepingDetails, stageLine, statusPill, stepList, worktreePill } from "./components.ts";
+import { byId, detailSection, duration, el, empty, feedback, fileList, icon, phaseName, providerName, providerPill, renderConnection, replaceKeepingDetails, stageLine, statusPill, stepList, worktreePill } from "./components.ts";
 import { createMonitor } from "./monitor.ts";
 
 const mount = byId("trace");
@@ -41,7 +41,10 @@ function renderTraceTabs(active: TurnTrace[], selected: TurnTrace): HTMLElement 
     tab.setAttribute("aria-selected", String(trace.trace_id === selected.trace_id));
     tab.setAttribute("aria-controls", "active-trace-detail");
     tab.tabIndex = trace.trace_id === selected.trace_id ? 0 : -1;
-    tab.append(el("span", "trace-tab-provider", provider));
+    const indicator = el("span", "trace-tab-status");
+    indicator.dataset.status = trace.status;
+    indicator.setAttribute("aria-hidden", "true");
+    tab.append(indicator, el("span", "trace-tab-provider", provider));
     tab.append(el("span", "trace-tab-project", trace.worktree_id ? trace.worktree_id.slice(-8) : trace.project_name));
     tab.addEventListener("click", () => selectTrace(trace));
     tab.addEventListener("keydown", (event) => {
@@ -106,8 +109,12 @@ async function cancel(trace: TurnTrace): Promise<void> {
 
 function renderIdentity(trace: TurnTrace): HTMLElement {
   const row = el("div", "identity");
+  const actions = el("div", "identity-actions");
   if (trace.thread_id) {
     const id = trace.thread_id;
+    const field = el("div", "identity-field");
+    const label = el("label", "trace-caption", "Session ID");
+    label.htmlFor = "session-id";
     const input = el("input");
     input.id = "session-id";
     input.value = id;
@@ -117,8 +124,11 @@ function renderIdentity(trace: TurnTrace): HTMLElement {
     const copy = el("button", "button ghost", "复制 ID");
     copy.type = "button";
     copy.id = "copy-id";
+    copy.prepend(icon("copy"));
     copy.addEventListener("click", () => void copySession(id));
-    row.append(input, copy);
+    field.append(label, input);
+    row.append(field);
+    actions.append(copy);
   }
   if (trace.status === "running" && trace.job_id) {
     const pending = pendingCancellation.has(trace.job_id);
@@ -126,9 +136,11 @@ function renderIdentity(trace: TurnTrace): HTMLElement {
     button.type = "button";
     button.id = "cancel-job";
     button.disabled = pending;
+    button.prepend(icon(pending ? "loading" : "stop"));
     button.addEventListener("click", () => void cancel(trace));
-    row.append(button);
+    actions.append(button);
   }
+  row.append(actions);
   return row;
 }
 
@@ -138,7 +150,7 @@ function render(): void {
   if (!selected) selectedTraceId = undefined;
   const trace = selected ?? active[0] ?? snapshot?.latest_trace;
   if (!trace) {
-    mount.replaceChildren(empty("暂无调用链路", "发起一次 Agent 任务后，这里会显示执行进度。"));
+    mount.replaceChildren(empty("暂无调用链路", "发起一次 Agent 任务后，这里会显示执行进度。", "trace"));
     return;
   }
   const card = el("article", "trace-card");
@@ -151,7 +163,8 @@ function render(): void {
   }
   const header = el("header", "trace-head");
   const tags = el("div", "inline");
-  const project = el("span", "pill", trace.project_name);
+  const project = el("span", "pill trace-project", trace.project_name);
+  project.prepend(icon("folder"));
   project.title = trace.project_path;
   tags.append(project, providerPill(trace.provider));
   if (trace.model) tags.append(el("span", "pill", trace.model));
@@ -193,6 +206,8 @@ function render(): void {
   }
 }
 
+mount.append(empty("等待链路数据", "正在连接宿主并读取最近的调用。", "loading"));
+
 const monitor = createMonitor({
   name: "AGY Leader · Trace",
   limit: 24,
@@ -207,7 +222,7 @@ const monitor = createMonitor({
   onConnection(state) {
     renderConnection(state);
     if (!snapshot && state !== "connecting" && state !== "live") {
-      mount.replaceChildren(empty("暂无链路数据"));
+      mount.replaceChildren(empty("暂无链路数据", "连接宿主后，执行进度会自动出现在这里。", "trace"));
     }
   },
 });

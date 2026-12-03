@@ -1,24 +1,52 @@
 # AGY Leader
 
-AGY Leader connects Antigravity to the official local Codex and Claude Code CLIs. Run tasks in parallel in separate Git worktrees, review their patches, and apply approved changes to the original checkout. The plugin includes an MCP server, a live trace pane, a session dashboard, and the `/agy-leader` skill.
+<p align="center">
+  <img src="assets/logo.svg" alt="AGY Leader" width="96">
+</p>
 
-```mermaid
-flowchart LR
-    AGY["Antigravity"] -->|MCP over stdio| Server["AGY Leader MCP server"]
-    Server --> Jobs["Task scheduler"]
-    Jobs --> Registry["Provider registry"]
-    Registry --> Codex["Codex CLI"]
-    Registry --> Claude["Claude Code CLI"]
-    Jobs --> Worktree["Git worktree and audit"]
-    Jobs --> Traces["Local trace store"]
-    Traces --> Apps["Trace pane and Monitor dashboard"]
-```
+English | [简体中文](README.zh-CN.md)
+
+An Antigravity plugin and Model Context Protocol (MCP) server that routes coding and review tasks to local Codex and Claude Code CLIs in isolated Git worktrees.
+
+AGY Leader bridges Antigravity with your authenticated local `codex` and `claude` command-line agents over stdio MCP. Instead of letting multiple agents edit the same working tree simultaneously, it leases separate Git worktrees for parallel tasks, audits every turn, and lets you inspect diffs before applying patches back to your main checkout.
+
+The plugin also ships two built-in MCP Apps—**AGY Leader · Monitor** (global dashboard) and **AGY Leader · Trace** (conversation side pane)—so you can track active jobs, Project/Session history, four-stage timing, and changed files without leaving Antigravity.
+
+## Features
+
+- **Multi-provider routing**: Dispatch tasks to local Codex CLI or Claude Code CLI through a unified MCP toolset (`agent_ask`, `agent_run_task`, `agent_start_task`).
+- **Isolated parallel Git worktrees**: Run concurrent edits safely with `isolate_worktree: true`, review patches via `diff`, and run conflict-checked `apply` or `cleanup`.
+- **Built-in observability**: Inspect live task execution, Project/Session history, success rates, and four-stage latency in **AGY Leader · Monitor** and **AGY Leader · Trace**.
+- **Restricted Claude Code isolation**: Supports `claude auth login` as well as `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` and custom `ANTHROPIC_BASE_URL` gateways while keeping turns under `--restricted --safe-mode`.
+- **Optional Rust/WASM acceleration**: Uses `crates/accel-wasm` for fast file fingerprinting, UTF-8 truncation, and NDJSON parsing, with an automatic TypeScript fallback.
+
+### Preview
+
+| Task delegation in Antigravity | AGY Leader · Monitor dashboard |
+| --- | --- |
+| ![Task delegation to Codex](assets/task-delegation.png) | ![AGY Leader Monitor dashboard](assets/monitor-dashboard.png) |
+
+## Project status
+
+> [!NOTE]
+> Current version: `0.3.0` (`plugin.json` / `package.json`). Active development; suitable for local daily workflows with Antigravity, Codex CLI, and Claude Code CLI.
+
+## Table of contents
+
+- [Quick start](#quick-start)
+- [Requirements](#requirements)
+- [Installation and configuration](#installation-and-configuration)
+- [Usage](#usage)
+- [Architecture and project structure](#architecture-and-project-structure)
+- [Testing and development](#testing-and-development)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
 
 ## Quick start
 
-Use Bun 1.4.5 or later, Git, and at least one authenticated provider CLI. Claude Code requires version 2.1.259 or later. The `agy` CLI is needed for the Antigravity validation and enable commands below.
+### 1. Install dependencies, build UI, and run diagnostics
 
-From the repository root, install dependencies, build the MCP Apps, and check the local runtime.
+From the repository root:
 
 ```sh
 bun install
@@ -26,11 +54,60 @@ bun run build
 bun run doctor
 ```
 
-Doctor reports the binary, authentication, and readiness of each provider, along with the UI build and optional WASM accelerator. For a provider installed outside your normal search paths, set `CODEX_BIN` or `CLAUDE_BIN` in the MCP process environment. A provider can be unavailable while the other remains ready.
+`bun run doctor` verifies the UI bundle, optional WASM module, and each provider's binary path and authentication status. Confirm that at least one provider reports `healthy: true` and the UI assets are built.
 
-Use `bun run start` to launch the stdio server from the checkout. In a different MCP host, point Bun at the absolute path to `src/index.ts` under your checkout.
+### 2. Install and enable the Antigravity plugin
 
-Claude Code also works without `claude auth login`: supply `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in the MCP server's `env`. For a custom gateway, also set `ANTHROPIC_BASE_URL`. GUI hosts may not inherit your shell profile; you can instead use your user-level `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`):
+```sh
+bun run install:plugin --symlink && agy plugin enable agy-leader
+```
+
+### 3. Verify in Antigravity
+
+Open **Customizations → Installed** in Antigravity and confirm **AGY Leader** is enabled. You can then open **AGY Leader · Monitor** from the global **Plugins** sidebar or **AGY Leader · Trace** from a conversation's side pane.
+
+## Requirements
+
+| Dependency | Minimum | Recommended | Notes |
+| --- | --- | --- | --- |
+| Bun | `1.4.5` | Latest `1.4.x` | Runtime, package manager, and test runner |
+| Git | `2.30+` | Latest | Required for isolated worktrees and patch audit |
+| Codex CLI | Authenticated | Latest | Optional if using Claude Code only |
+| Claude Code CLI | `2.1.259` | Latest | Optional if using Codex only |
+| Antigravity CLI (`agy`) | Installed | Latest | Required for `agy plugin enable` and strict validation |
+| Rust + `wasm-pack` | `1.100.0` (CI) | Latest | Optional; TypeScript fallback is used when absent |
+
+## Installation and configuration
+
+### Antigravity plugin installation
+
+- **Development symlink mode** (`bun run install:plugin --symlink`): Creates `~/.gemini/config/plugins/agy-leader` linked to your checkout and generates an absolute-path `mcp_config.json` (mode `0600`). Re-running refreshes links and preserves an existing `mcpServers["agy-leader"].env` object.
+- **Standalone copy mode** (`bun run install:plugin`): Copies the plugin into `~/.gemini/config/plugins/agy-leader` without symlinking the checkout.
+- **Custom config root**: Pass `--config-dir <path>` to target an isolated Antigravity configuration directory.
+
+### Standalone MCP server
+
+To run the stdio MCP server directly from the checkout (or register it in another MCP host using the absolute path to `src/index.ts`):
+
+```sh
+bun run start
+```
+
+### Environment variables
+
+Set these in the MCP server's `env` (for example in `~/.gemini/config/plugins/agy-leader/mcp_config.json`):
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `CODEX_BIN` | No | `codex` on `PATH` | Explicit path to the Codex CLI binary |
+| `CLAUDE_BIN` | No | `claude` on `PATH` | Explicit path to the Claude Code CLI binary |
+| `DEFAULT_AGENT_PROVIDER` | No | First ready provider | Default provider ID (`codex` or `claude-code`) |
+| `AGY_LEADER_TRACE_FILE` | No | `~/.gemini/config/agy-leader-traces.jsonl` | Path to local trace history JSONL (legacy alias: `AGENT_MCP_TRACE_FILE`) |
+| `AGY_LEADER_WORKTREE_DIR` | No | `~/.gemini/cache/agy-leader-worktrees` | Directory for managed Git worktrees (legacy alias: `AGENT_MCP_WORKTREE_DIR`) |
+
+### Claude Code authentication and custom gateways
+
+Claude Code works either via `claude auth login` or by setting `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` (and `ANTHROPIC_BASE_URL` for a custom gateway) in the MCP server `env` or in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`):
 
 ```json
 {
@@ -43,41 +120,94 @@ Claude Code also works without `claude auth login`: supply `ANTHROPIC_API_KEY` o
 }
 ```
 
-The bridge rereads that file for each health check, model listing, and turn. Nonblank MCP process values take precedence over the same user `env` keys. Model defaults also fall back to top-level `model` and `effortLevel`. Turns retain `--restricted --safe-mode`; only an explicit authentication, endpoint, model, and cloud-routing environment allowlist crosses that boundary. Project/local settings, hooks, permissions, and executable environment overrides such as `PATH` and `NODE_OPTIONS` are never imported from this file. Use absolute paths for `CLAUDE_CONFIG_DIR`, `HOME`, and `USERPROFILE` overrides. See [Claude authentication and isolation](docs/architecture.md#claude-authentication-and-isolation) for cloud credentials and `apiKeyHelper` behavior. [Official Claude Code environment reference](https://code.claude.com/docs/en/env-vars)
+Nonblank MCP process `env` values take precedence over `~/.claude/settings.json`. Turns always run with `--restricted --safe-mode`; project-level `.claude/settings.json`, hooks, permissions, and executable variables like `PATH` or `NODE_OPTIONS` are never imported from user settings. See [Claude authentication and isolation](docs/architecture.md#claude-authentication-and-isolation) for the full allowlist and `apiKeyHelper` behavior.
 
-## Install the Antigravity plugin
+## Usage
 
-Run the installer and enable the plugin from the repository root.
+### Typical workflow
 
-```sh
-bun run install:plugin --symlink && agy plugin enable agy-leader
+1. **Discover providers and models**: Call `agent_list_providers` to check readiness, and `agent_list_models` to inspect available models.
+2. **Run a read-only query or isolated edit**:
+   - Use `agent_ask` for synchronous, read-only questions or code reviews.
+   - Use `agent_start_task` with an absolute `cwd`, `prompt`, `provider` (`codex` or `claude-code`), and `isolate_worktree: true` to run background edits in an isolated checkout.
+3. **Monitor, review, and apply**:
+   - Poll `agent_task_status` with the returned `job_id`.
+   - Inspect the patch with `agent_manage_worktrees` (`action: "diff"`).
+   - Apply approved changes back to the original checkout with `action: "apply"`, or discard them with `action: "cleanup"`.
+
+For session resumption, routing guidelines, and cleanup policies, see [skills/agy-leader/SKILL.md](skills/agy-leader/SKILL.md) and [rules/AGENTS.md](rules/AGENTS.md).
+
+### MCP tools
+
+| Tool | Purpose |
+| --- | --- |
+| `agent_list_providers` | List registered providers and their health/readiness |
+| `agent_list_models` | List available models for a provider |
+| `agent_ask` | Run a synchronous read-only query |
+| `agent_run_task` | Run a synchronous task |
+| `agent_start_task` | Launch a background task (supports `isolate_worktree: true`) |
+| `agent_task_status` | Poll status, output, and audit metadata for a `job_id` |
+| `agent_cancel_task` | Cancel a queued or running background job |
+| `agent_manage_threads` | List or inspect provider conversation threads |
+| `agent_manage_worktrees` | Inspect `diff`, `apply` patches, or `cleanup` worktrees |
+| `agent_open_status` | Open **AGY Leader · Trace** in the conversation side pane |
+| `agent_open_monitor` | Open **AGY Leader · Monitor** in the global Plugins view |
+
+## Architecture and project structure
+
+```mermaid
+flowchart LR
+    AGY["Antigravity"] -->|MCP over stdio| Server["AGY Leader MCP server"]
+    Server --> Jobs["Task scheduler"]
+    Jobs --> Registry["Provider registry"]
+    Registry --> Codex["Codex CLI"]
+    Registry --> Claude["Claude Code CLI"]
+    Jobs --> Worktree["Git worktree & audit"]
+    Jobs --> Traces["Local trace store"]
+    Traces --> Apps["Trace pane & Monitor dashboard"]
 ```
 
-The installer builds the UI and prepares dependencies. In `--symlink` mode it creates `~/.gemini/config/plugins/agy-leader` with links to the checkout's components and a separate absolute-path MCP configuration. The checkout's portable template stays unchanged. Omit `--symlink` to install a standalone copy. A repeated development install can refresh the installer-owned links to the same checkout and preserves a user-configured `mcpServers["agy-leader"].env` object in the installed `mcp_config.json`; an existing copy or installation from another checkout requires manual review before replacement.
+```text
+.
+├── src/
+│   ├── index.ts          # Stdio MCP entry point, --doctor flag, default registry
+│   ├── mcp/              # MCP tool registration and request validation
+│   ├── core/             # Job manager, worktree lifecycle, git audit, trace store, accelerator
+│   └── providers/        # Codex and Claude Code CLI adapters
+├── ui/                   # MCP App sources and built HTML bundles (sidebar & dashboard)
+├── crates/accel-wasm/    # Optional Rust/WASM accelerator crate
+├── skills/agy-leader/    # /agy-leader skill instructions
+├── rules/                # Default routing rules (AGENTS.md)
+├── scripts/              # Build (build-ui, build-wasm) and plugin installer scripts
+├── docs/                 # Detailed architecture, lifecycle, and auth isolation docs
+├── assets/               # Plugin logo and documentation screenshots
+└── tests/                # Unit and mocked subprocess integration tests
+```
 
-In Antigravity, open **Customizations → Installed** to verify **AGY Leader** is enabled. Open **AGY Leader · Monitor** from the global Plugins list and **AGY Leader · Trace** from the conversation side pane. The installer reports legacy plugin or server entries. If you are replacing an earlier installation, disable the older entry in Antigravity after verifying the new one. [Antigravity plugin documentation](https://antigravity.google/docs/build-plugins)
+See [docs/architecture.md](docs/architecture.md) for provider protocol details, worktree lifecycle, trace storage limits, and instructions on [adding a new provider](docs/architecture.md#add-a-provider).
 
-## Run a task
+## Testing and development
 
-1. Check `agent_list_providers` and choose a ready provider. For a read-only question use `agent_ask`. For a background edit, call `agent_start_task` with an absolute `cwd`, a `prompt`, and a `provider` such as `codex` or `claude-code`.
-2. To run independent edits in the same repository concurrently, pass `isolate_worktree: true` for each task. Each worktree starts at committed HEAD, so uncommitted changes in the original checkout need to be supplied separately if the task depends on them.
-3. Poll `agent_task_status` with the returned `job_id`. Review the patch with `agent_manage_worktrees` and `action: "diff"`. After review, use `action: "apply"` with the same `worktree_id`. Git checks for conflicts before applying the patch and leaves it unstaged.
-
-The dashboards follow the execution timeline without running model turns themselves. Read the [AGY Leader skill](skills/agy-leader/SKILL.md) for resuming sessions, cleanup policies, and cancellation.
-
-## Develop and extend
-
-Add an implementation of `AgentProvider`, register it in `src/index.ts`, and exercise the adapter with a local mocked CLI subprocess. The scheduler and MCP tools dispatch through the registry by provider ID. See the [provider extension guide and architecture](docs/architecture.md#add-a-provider) for the contract and lifecycle.
+Run the full verification suite from the repository root:
 
 ```sh
 bun run build:ui
 bun run typecheck
 bun test
+cargo fmt --check --manifest-path crates/accel-wasm/Cargo.toml
 cargo test --locked --manifest-path crates/accel-wasm/Cargo.toml
 cargo clippy --locked --manifest-path crates/accel-wasm/Cargo.toml --all-targets -- -D warnings
 agy plugin validate --strict .
 ```
 
-The GitHub Actions workflow runs the UI build, TypeScript check, Bun tests, and Rust checks. Provider tests use local mocks. For storage settings, the optional WASM build, and Git behavior, see [Architecture](docs/architecture.md).
+Provider tests use local mocked subprocesses and do not require live provider credentials.
+
+## Troubleshooting
+
+- **Provider reports unavailable**: Run `bun run doctor` and check `healthy` and `message`. If the binary is outside standard `PATH` (common in GUI hosts), set `CODEX_BIN` or `CLAUDE_BIN` in the installed `mcp_config.json`.
+- **Monitor or Trace panel fails to load**: Rebuild the UI assets with `bun run build:ui` and re-run `bun run doctor`.
+- **Duplicate or legacy plugin entries**: The installer reports legacy entries during `bun run install:plugin`; disable older entries under **Customizations → Installed** in Antigravity after verifying the new installation.
+
+## License
 
 Released under the [MIT License](LICENSE).
