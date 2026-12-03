@@ -133,9 +133,9 @@ code {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
-  color: var(--accent);
-  box-shadow: var(--shadow);
+  border-radius: 10px;
+  object-fit: cover;
+  filter: drop-shadow(0 0 1px var(--edge)) drop-shadow(0 1px 2px var(--shadow-color));
 }
 .brand h1 {
   display: flex;
@@ -160,11 +160,6 @@ code {
 .head-actions, .inline { flex-wrap: wrap; min-width: 0; }
 .sidebar .page-head { margin-bottom: 16px; gap: 10px; }
 .sidebar .brand { gap: 9px; }
-.sidebar .brand-mark {
-  width: 33px;
-  height: 33px;
-  border-radius: 9px;
-}
 .sidebar h1 { font-size: 17px; gap: 7px; }
 .sidebar .subheading { font-size: 11px; }
 .connection {
@@ -1085,7 +1080,7 @@ dialog p {
   .sidebar .page-head { align-items: flex-start; }
   .sidebar .brand { gap: 7px; }
   .sidebar h1 { font-size: 16px; }
-  .sidebar .brand-mark { width: 29px; height: 29px; }
+  .sidebar .brand-mark { width: 29px; height: 29px; border-radius: 7px; }
   .sidebar .view-tag { font-size: 9px; }
   .sidebar .connection { padding: 4px 7px; font-size: 10px; }
   .stage-label { font-size: 10px; }

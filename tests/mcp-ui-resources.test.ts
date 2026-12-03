@@ -18,8 +18,8 @@ import { ClaudeCodeProvider } from "../src/providers/claude-code/index.ts";
 const root = join(import.meta.dir, "..");
 const viewMime = "text/html;profile=mcp-app";
 const views = [
-  { file: "sidebar.html", tool: "agent_open_status", type: "aux_pane", title: "AGY Leader · Trace" },
-  { file: "dashboard.html", tool: "agent_open_monitor", type: "global", title: "AGY Leader · Monitor" },
+  { file: "sidebar.html", tool: "agent_open_status", type: "aux_pane", title: "AGY Leader · Trace", icon: "icon-trace.png" },
+  { file: "dashboard.html", tool: "agent_open_monitor", type: "global", title: "AGY Leader · Monitor", icon: "icon-app.png" },
 ] as const;
 
 async function ensureViewsBuilt(): Promise<void> {
@@ -121,7 +121,13 @@ test("MCP registers and serves built, self-contained app resources and app-only 
       expect(content.text).toContain(`<title>${view.title}</title>`);
       expect(content.text).toMatch(/<style(?:\s[^>]*)?>[\s\S]+?<\/style>/i);
       expect(content.text).toMatch(/<script(?:\s[^>]*)?>[\s\S]+?<\/script>/i);
-      expect(content.text).not.toMatch(/<(?:script|link|img|iframe)\b[^>]*\s(?:src|href)\s*=/i);
+      const brandMark = content.text.match(/<img class="brand-mark"[^>]*\bsrc="data:image\/png;base64,([A-Za-z0-9+/=]+)"[^>]*>/i);
+      if (!brandMark?.[1]) throw new Error(`Missing inline brand PNG for ${uri}`);
+      const embeddedIcon = Buffer.from(brandMark[1], "base64");
+      const iconFile = Bun.file(join(root, "assets", view.icon));
+      expect(embeddedIcon.equals(Buffer.from(await iconFile.arrayBuffer()))).toBe(true);
+      expect(embeddedIcon.byteLength).toBeLessThanOrEqual(35 * 1024);
+      expect(content.text.replace(brandMark[0], "")).not.toMatch(/<(?:script|link|img|iframe)\b[^>]*\s(?:src|href)\s*=/i);
 
       const entry = tools.find((tool) => tool.name === view.tool);
       expect(entry?._meta).toMatchObject({

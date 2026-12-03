@@ -1,7 +1,7 @@
 # AGY Leader
 
 <p align="center">
-  <img src="assets/logo.svg" alt="AGY Leader" width="96">
+  <img src="assets/banner.png" alt="AGY Leader" width="100%">
 </p>
 
 [English](README.md) | 简体中文
