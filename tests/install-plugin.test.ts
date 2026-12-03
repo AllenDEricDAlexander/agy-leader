@@ -69,9 +69,34 @@ test("both install modes keep the source template portable and launch from anoth
       const launch = await runBun(launchArgs, base, cache, command);
       expect(launch).toMatchObject({ exit: 0, stdout: "ready\n" });
 
+      const customEnv = { ANTHROPIC_API_KEY: "fixture-installed-api-key", ANTHROPIC_AUTH_TOKEN: "fixture-installed-token",
+        ANTHROPIC_BASE_URL: "https://gateway.example.invalid", CUSTOM_SETTING: "keep me" };
+      if (symlink) {
+        const config = await Bun.file(installedConfig).json();
+        config.mcpServers["agy-leader"].env = customEnv;
+        await Bun.write(installedConfig, JSON.stringify(config));
+      }
       const repeat = await runBun(args, source, cache);
       expect(repeat.exit, repeat.stderr).toBe(symlink ? 0 : 1);
       if (!symlink) expect(repeat.stderr).toContain("already exists");
+      if (symlink) {
+        expect((await Bun.file(installedConfig).json()).mcpServers["agy-leader"].env).toEqual(customEnv);
+        if (process.platform !== "win32") expect((await lstat(installedConfig)).mode & 0o777).toBe(0o600);
+        expect(JSON.stringify(repeat)).not.toContain("fixture-installed");
+        const config = await Bun.file(installedConfig).json();
+        config.mcpServers["agy-leader"].env = ["not an env object"];
+        await Bun.write(installedConfig, JSON.stringify(config));
+        const refresh = await runBun(args, source, cache);
+        expect(refresh.exit, refresh.stderr).toBe(0);
+        expect((await Bun.file(installedConfig).json()).mcpServers["agy-leader"].env).toBeUndefined();
+        const broken = '{"private": "fixture-installed-api-key",';
+        await Bun.write(installedConfig, broken);
+        const rejected = await runBun(args, source, cache);
+        expect(rejected.exit).toBe(1);
+        expect(rejected.stderr).toContain("Could not read the installed MCP configuration");
+        expect(JSON.stringify(rejected)).not.toContain("fixture-installed-api-key");
+        expect(await Bun.file(installedConfig).text()).toBe(broken);
+      }
       expect(await readFile(join(source, "mcp_config.json"))).toEqual(template);
       expect(await Bun.file(join(configDir, "config.json")).text()).toBe(globalConfig);
       expect(await Bun.file(join(configDir, "mcp_config.json")).text()).toBe(globalMcpConfig);

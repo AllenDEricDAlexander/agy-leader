@@ -97,14 +97,30 @@ async function warnAboutLegacyInstall(configDir: string): Promise<void> {
   }
 }
 
-async function writeMcpConfig(root: string, runtimeRoot: string, command: string): Promise<void> {
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+async function installedEnv(root: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const config = object(JSON.parse(await readFile(join(root, "mcp_config.json"), "utf8")));
+    return object(object(object(config?.mcpServers)?.[PLUGIN_ID])?.env);
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    // Never echo JSON parse errors: they can include credentials from the config file.
+    throw new Error("Could not read the installed MCP configuration. Review it before refreshing the development install.");
+  }
+}
+
+async function writeMcpConfig(root: string, runtimeRoot: string, command: string, env?: Record<string, unknown>): Promise<void> {
   const config = {
-    mcpServers: { [PLUGIN_ID]: { command, args: ["run", join(runtimeRoot, "src", "index.ts")] } },
+    mcpServers: { [PLUGIN_ID]: { command, args: ["run", join(runtimeRoot, "src", "index.ts")], ...(env ? { env } : {}) } },
   };
   const target = join(root, "mcp_config.json");
   const temporary = join(root, `.mcp_config.${crypto.randomUUID()}.tmp`);
   try {
-    await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, { flag: "wx" });
+    await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     await rename(temporary, target);
   } finally {
     await rm(temporary, { force: true });
@@ -176,7 +192,7 @@ async function installPlugin(options: InstallOptions): Promise<string> {
   if (refreshDev) {
     // Recheck ownership after building before touching the installed configuration.
     if (!await isOwnedDevInstall(destination, root)) throw new Error(`Plugin path changed during installation: ${destination}`);
-    await writeMcpConfig(destination, destination, command);
+    await writeMcpConfig(destination, destination, command, await installedEnv(destination));
     return destination;
   }
 
