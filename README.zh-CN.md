@@ -8,7 +8,7 @@
 
 面向 Antigravity 的插件与模型上下文协议（MCP）服务器，支持在隔离的 Git worktree 中将编码与评审任务并行路由至本地 Codex 与 Claude Code CLI。
 
-AGY Leader 通过 stdio MCP 将 Antigravity 与本地已认证的 `codex` 和 `claude` 命令行智能体连接起来。面对并发开发或交叉评审场景，它不会让多个智能体直接同时修改同一个工作目录，而是为并行任务分配独立的 Git worktree、记录每轮调用的审计信息，并支持在合回主工作区前检查 diff 与冲突。
+AGY Leader 让 **Antigravity 中的 Gemini 担任你的参谋长和指挥官**——发挥其理解人类意图与全局规划的优势，将模糊需求拆解为精准的工程指令，通过 stdio MCP 调度本地已认证的 `codex` 和 `claude` 命令行智能体冲锋陷阵，并在验收后用人话向你汇报结果。面对并发开发或交叉评审场景，它不会让多个智能体直接同时修改同一个工作目录，而是为并行任务分配独立的 Git worktree、记录每轮调用的审计信息，并支持在合回主工作区前检查 diff 与冲突。
 
 插件同时内置两个 MCP App 界面——**AGY Leader · Monitor**（全局监控面板）与 **AGY Leader · Trace**（对话侧边追踪面板），方便在 Antigravity 内直接查看活跃任务、Project/Session 历史、四阶段耗时与改动文件。
 

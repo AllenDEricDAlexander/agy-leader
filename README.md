@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 An Antigravity plugin and Model Context Protocol (MCP) server that routes coding and review tasks to local Codex and Claude Code CLIs in isolated Git worktrees.
 
-AGY Leader bridges Antigravity with your authenticated local `codex` and `claude` command-line agents over stdio MCP. Instead of letting multiple agents edit the same working tree simultaneously, it leases separate Git worktrees for parallel tasks, audits every turn, and lets you inspect diffs before applying patches back to your main checkout.
+AGY Leader lets **Gemini in Antigravity act as your Chief of Staff and Commander**—translating natural human intent into clear engineering specifications, dispatching work to local `codex` and `claude` CLIs over stdio MCP, and reporting results back in plain language. Instead of letting multiple execution agents overwrite the same working tree or forcing you to wrestle with rigid prompt phrasing, it leases separate Git worktrees for parallel tasks, audits every turn, and lets you inspect diffs before applying patches back to your main checkout.
 
 The plugin also ships two built-in MCP Apps—**AGY Leader · Monitor** (global dashboard) and **AGY Leader · Trace** (conversation side pane)—so you can track active jobs, Project/Session history, four-stage timing, and changed files without leaving Antigravity.
 
