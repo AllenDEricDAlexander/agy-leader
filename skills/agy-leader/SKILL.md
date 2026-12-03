@@ -13,6 +13,20 @@ description: Route Antigravity coding and review tasks to Codex or Claude Code, 
 - 用 Claude Code 处理独立分析、交叉评审或边界明确的文件编辑。Claude Code 的写入工具限于文件编辑，Shell 和 MCP 工具不开放。
 - 用 `agent_ask` 发起只读问题或评审。指定绝对 `cwd` 可读取项目上下文。已有会话用返回的 `thread_id` 续接，且沿用原 Provider。
 
+## 按任务强度选择模型
+
+委派给 `agent_ask`、`agent_run_task` 或 `agent_start_task` 时，按任务复杂度传 `task_intensity`。仅在用户明确指定模型 ID 时传 `model`，该参数优先于强度映射。
+
+| 强度 | 适用任务 | Codex 出厂模型 |
+| --- | --- | --- |
+| `high` | 复杂架构设计、跨模块重构、疑难 Bug 深度排查、高风险代码变更 | `GPT-6.2-astra` |
+| `medium` | 常规功能实现、中等规模修改、测试编写、常规代码评审 | `gpt-6.2-sol` |
+| `low` | 简单问答、文档或注释整理、轻量只读分析、小范围机械修改 | `gpt-6-luna` |
+
+Codex 在每次派发时读取当前映射。用户可在 Monitor 页的「模型强度配置」保存或恢复默认，AGY 可从 `agent_list_models(provider: "codex")` 返回的 `task_intensity_models` 查看生效值。例如，请求常规评审时传 `{"provider":"codex","task_intensity":"medium","prompt":"审查这个模块的变更"}` 并附上项目的绝对 `cwd`。仅传强度时，Claude Code 等其他 Provider 沿用自身模型设置。`reasoning_effort` 仍独立控制推理等级。
+
+映射保存在 `~/.gemini/config/agy-leader-model-config.json`，可通过 MCP Server 环境变量 `AGY_LEADER_MODEL_CONFIG_FILE` 指定路径。
+
 ## 并行 worktree 流程
 
 1. 用 `agent_run_task` 同步执行，或用 `agent_start_task` 后台执行。写入任务默认使用 `workspace-write`。同一仓库并发开发时，每个任务都传 `isolate_worktree: true`，并分配各自的模块。两条任务可以同时启动。

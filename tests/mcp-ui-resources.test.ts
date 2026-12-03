@@ -130,7 +130,7 @@ test("MCP registers and serves built, self-contained app resources and app-only 
       });
     }
 
-    for (const name of ["agent_app_traces", "agent_app_clear_traces", "agent_app_health"]) {
+    for (const name of ["agent_app_traces", "agent_app_clear_traces", "agent_app_health", "agent_app_get_model_config", "agent_app_set_model_config"]) {
       expect(tools.find((tool) => tool.name === name)?._meta?.ui).toMatchObject({ visibility: ["app"] });
     }
     const health = await call(client, "agent_app_health");

@@ -1,4 +1,5 @@
 import type { ProjectTrace, SessionTrace, TraceSnapshot, TraceStatus, TurnTrace } from "../../src/core/trace-types.ts";
+import type { ModelConfig, TaskIntensity } from "../../src/core/model-config.ts";
 import type { IconName } from "./components.ts";
 import { byId, count, detailSection, duration, el, empty, feedback, fileList, icon, phaseName, providerName, providerPill, renderConnection, replaceKeepingDetails, replaceKeepingFocus, stageLine, statusPill, stepList, timeLabel, worktreePill } from "./components.ts";
 import { createMonitor } from "./monitor.ts";
@@ -17,6 +18,21 @@ const clearDialog = byId<HTMLDialogElement>("clear-dialog");
 const healthButton = byId<HTMLButtonElement>("health-button");
 const healthPanel = byId("health-result");
 const healthContent = byId("health-content");
+const modelConfigForm = byId<HTMLFormElement>("model-config-form");
+const modelConfigStatus = byId("model-config-status");
+const saveModelButton = byId<HTMLButtonElement>("model-config-save");
+const resetModelButton = byId<HTMLButtonElement>("model-config-reset");
+const retryModelButton = byId<HTMLButtonElement>("model-config-retry");
+const modelInputs: Record<TaskIntensity, HTMLInputElement> = {
+  high: byId<HTMLInputElement>("model-high"),
+  medium: byId<HTMLInputElement>("model-medium"),
+  low: byId<HTMLInputElement>("model-low"),
+};
+type ModelTiers = ModelConfig["tiers"];
+interface ModelConfiguration extends ModelConfig { defaults: ModelTiers }
+let modelConfigLoaded = false;
+let modelConfigPending = false;
+let modelConfigConnected = false;
 let full: TraceSnapshot | undefined;
 let current: TraceSnapshot | undefined;
 let clearing = false;
@@ -30,6 +46,84 @@ interface SessionPage {
   failed?: boolean;
 }
 const sessionPages = new Map<string, SessionPage>();
+
+function modelConfigMessage(text: string, kind = "notice"): void {
+  modelConfigStatus.textContent = text;
+  modelConfigStatus.dataset.kind = kind;
+}
+
+function updateModelControls(): void {
+  modelConfigForm.setAttribute("aria-busy", String(modelConfigPending));
+  for (const input of Object.values(modelInputs)) {
+    input.disabled = !modelConfigLoaded;
+    input.readOnly = modelConfigPending;
+  }
+  saveModelButton.disabled = resetModelButton.disabled = !modelConfigLoaded || modelConfigPending || !modelConfigConnected;
+  retryModelButton.disabled = modelConfigPending || !modelConfigConnected;
+}
+
+function validModelTiers(value: unknown): value is ModelTiers {
+  if (!value || typeof value !== "object") return false;
+  const tiers = value as Partial<ModelTiers>;
+  return Object.keys(modelInputs).every((key) => {
+    const model = tiers[key as keyof ModelTiers];
+    return typeof model === "string" && model.trim().length > 0 && model.length <= 256;
+  });
+}
+
+function applyModelConfiguration(value: unknown): void {
+  const config = value as Partial<ModelConfiguration> | undefined;
+  if (!config || !validModelTiers(config.tiers) || !validModelTiers(config.defaults)) throw new Error("Invalid model configuration");
+  for (const tier of Object.keys(modelInputs) as (keyof ModelTiers)[]) {
+    modelInputs[tier].value = config.tiers[tier];
+    modelInputs[tier].placeholder = config.defaults[tier];
+    modelInputs[tier].setCustomValidity("");
+  }
+  modelConfigLoaded = true;
+  retryModelButton.hidden = true;
+}
+
+async function loadModelConfiguration(): Promise<void> {
+  if (modelConfigPending || modelConfigLoaded || !modelConfigConnected) return;
+  modelConfigPending = true;
+  updateModelControls();
+  modelConfigMessage("正在读取模型配置…");
+  try {
+    applyModelConfiguration(await monitor.call("agent_app_get_model_config"));
+    modelConfigMessage("配置已加载，可输入自定义模型 ID。");
+  } catch {
+    retryModelButton.hidden = false;
+    modelConfigMessage("读取失败，请重新读取后编辑。", "error");
+  } finally {
+    modelConfigPending = false;
+    updateModelControls();
+  }
+}
+
+async function saveModelConfiguration(reset = false): Promise<void> {
+  if (modelConfigPending || !modelConfigLoaded || !modelConfigConnected) return;
+  const tiers = {} as ModelTiers;
+  for (const tier of Object.keys(modelInputs) as (keyof ModelTiers)[]) {
+    const input = modelInputs[tier];
+    tiers[tier] = input.value.trim();
+    input.setCustomValidity(reset || tiers[tier] ? "" : "请输入模型 ID。");
+  }
+  if (!reset && !modelConfigForm.reportValidity()) return;
+  const focused = document.activeElement;
+  modelConfigPending = true;
+  updateModelControls();
+  modelConfigMessage(reset ? "正在恢复默认配置…" : "正在保存模型配置…");
+  try {
+    applyModelConfiguration(await monitor.call("agent_app_set_model_config", reset ? { reset: true } : { tiers }));
+    modelConfigMessage(reset ? "已恢复默认，对后续调用生效。" : "配置已保存，对后续调用生效。", "success");
+  } catch {
+    modelConfigMessage(reset ? "恢复默认失败，请重试。" : "保存失败，请重试。", "error");
+  } finally {
+    modelConfigPending = false;
+    updateModelControls();
+    if (document.activeElement === document.body && focused instanceof HTMLElement) focused.focus();
+  }
+}
 
 function metric(label: string, value: string | Node, symbol: IconName, hint: string, active = false): HTMLElement {
   const node = el("article", "metric");
@@ -350,6 +444,22 @@ byId("close-health").append(icon("close"));
 for (const wrapper of document.querySelectorAll(".select-wrap")) wrapper.append(icon("chevron"));
 clearDialog.querySelector('button[value="cancel"]')?.prepend(icon("back"));
 clearDialog.querySelector('button[value="clear"]')?.prepend(icon("trash"));
+saveModelButton.prepend(icon("check"));
+resetModelButton.prepend(icon("reset"));
+retryModelButton.prepend(icon("reset"));
+
+modelConfigForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void saveModelConfiguration();
+});
+resetModelButton.addEventListener("click", () => void saveModelConfiguration(true));
+retryModelButton.addEventListener("click", () => void loadModelConfiguration());
+for (const input of Object.values(modelInputs)) {
+  input.addEventListener("input", () => {
+    input.setCustomValidity("");
+    modelConfigMessage("有未保存的修改。");
+  });
+}
 
 showMetrics();
 projects.append(empty("等待项目数据", "正在连接本地监控服务。", "loading"));
@@ -381,6 +491,11 @@ statusFilter.addEventListener("change", updateQuery);
 const monitor = createMonitor({
   name: "AGY Leader · Monitor",
   limit: pageSize,
+  onReady() {
+    modelConfigConnected = true;
+    updateModelControls();
+    void loadModelConfiguration();
+  },
   onSnapshot(visible, all) {
     full = all;
     sessions.setAttribute("aria-busy", "false");
@@ -401,6 +516,10 @@ const monitor = createMonitor({
   },
   onConnection(state) {
     renderConnection(state);
+    if (state === "unavailable") {
+      modelConfigConnected = false;
+      updateModelControls();
+    }
     if (state === "live" && !checkingHealth) healthButton.disabled = false;
     if (!full && state !== "live" && state !== "connecting") {
       projects.replaceChildren(empty("暂无项目数据", "连接后自动同步本地项目。", "folder"));

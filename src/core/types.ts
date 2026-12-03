@@ -1,3 +1,5 @@
+import type { TaskIntensity } from "./model-config.ts";
+
 export type Sandbox = "read-only" | "workspace-write";
 export type Phase = "connecting" | "thinking" | "coding" | "executing" | "completed" | "failed";
 
@@ -56,6 +58,7 @@ export interface TurnRequest {
   sandbox: Sandbox;
   thread_id?: string;
   model?: string;
+  task_intensity?: TaskIntensity;
   reasoning_effort?: string;
   idle_timeout_ms?: number;
   hard_timeout_ms?: number;

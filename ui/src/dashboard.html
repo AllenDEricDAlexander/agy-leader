@@ -40,6 +40,39 @@
       <div id="health-content" role="status"></div>
     </section>
     <section class="metrics" id="metrics" aria-label="全局概览" aria-busy="true"></section>
+    <section class="dashboard-block model-config" aria-labelledby="model-config-heading">
+      <div class="section-head">
+        <h2 id="model-config-heading">模型强度配置 <span class="pill provider">Codex</span></h2>
+      </div>
+      <p class="model-config-hint" id="model-config-hint">按任务强度选择 Codex 模型。保存后对后续调用生效，显式指定的模型优先。</p>
+      <form id="model-config-form" aria-describedby="model-config-hint">
+        <div class="model-config-fields">
+          <div class="model-config-field">
+            <label class="model-tier-label" for="model-high">高 <span>High</span></label>
+            <input id="model-high" name="high" placeholder="GPT-6.2-astra" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-high-hint">
+            <p class="model-tier-hint" id="model-high-hint">复杂架构与高风险变更</p>
+          </div>
+          <div class="model-config-field">
+            <label class="model-tier-label" for="model-medium">中 <span>Medium</span></label>
+            <input id="model-medium" name="medium" placeholder="gpt-6.2-sol" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-medium-hint">
+            <p class="model-tier-hint" id="model-medium-hint">常规实现与代码评审</p>
+          </div>
+          <div class="model-config-field">
+            <label class="model-tier-label" for="model-low">低 <span>Low</span></label>
+            <input id="model-low" name="low" placeholder="gpt-6-luna" maxlength="256" required disabled autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="model-low-hint">
+            <p class="model-tier-hint" id="model-low-hint">轻量分析与文档整理</p>
+          </div>
+        </div>
+        <div class="model-config-footer">
+          <p class="model-config-status" id="model-config-status" role="status" aria-live="polite">连接后读取已保存的模型配置。</p>
+          <div class="inline">
+            <button class="button ghost" id="model-config-retry" type="button" disabled hidden>重新读取</button>
+            <button class="button ghost" id="model-config-reset" type="button" disabled>恢复默认</button>
+            <button class="button" id="model-config-save" type="submit" disabled>保存配置</button>
+          </div>
+        </div>
+      </form>
+    </section>
     <section class="dashboard-block" aria-labelledby="projects-heading">
       <div class="section-head">
         <h2 id="projects-heading">Project <span class="section-count" id="project-count"></span></h2>

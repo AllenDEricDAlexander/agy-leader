@@ -58,10 +58,10 @@ async function setup() {
   return { client, codex, gemini, jobs };
 }
 
-test("all eight tools are discoverable and independent provider routing works over MCP", async () => {
+test("all tools are discoverable and independent provider routing works over MCP", async () => {
   const { client, codex, gemini } = await setup();
   const { tools } = await client.listTools();
-  expect(tools).toHaveLength(14);
+  expect(tools).toHaveLength(16);
   const coreNames = ["agent_list_providers", "agent_list_models", "agent_ask", "agent_run_task", "agent_start_task", "agent_task_status", "agent_cancel_task", "agent_manage_threads"];
   expect(coreNames.every((name) => tools.some((tool) => tool.name === name && "provider" in (tool.inputSchema.properties ?? {})))).toBe(true);
   const models = await call(client, "agent_list_models", { provider: "gemini-cli" });
@@ -147,9 +147,15 @@ test("MCP coding tool executes the real Codex adapter against a local stdio fixt
   expect(first.text).toStartWith("[Provider: codex | Model: mock-model | Reasoning: high | Thread: thread-1]");
 });
 
-test("real stdio entrypoint emits only MCP frames and exits on host disconnect", async () => {
+test("real stdio entrypoint persists model configuration at the configured path and exits on host disconnect", async () => {
   const errors: string[] = [];
-  const transport = new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dir, "../src/index.ts")], cwd: join(import.meta.dir, ".."), env: { DEFAULT_AGENT_PROVIDER: "codex", CODEX_BIN: "/missing/never-run-real-codex" }, stderr: "pipe" });
+  const directory = await mkdtemp(join(tmpdir(), "agy-stdio-config-"));
+  const configPath = join(directory, "models.json");
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [join(import.meta.dir, "../src/index.ts")], cwd: join(import.meta.dir, ".."),
+    env: { DEFAULT_AGENT_PROVIDER: "codex", CODEX_BIN: "/missing/never-run-real-codex", AGY_LEADER_MODEL_CONFIG_FILE: configPath },
+    stderr: "pipe",
+  });
   // A read listener prevents subprocess stderr backpressure while keeping stdout protocol-only.
   transport.stderr?.on("data", () => {});
   const client = new Client({ name: "stdio-smoke", version: "1" });
@@ -158,7 +164,13 @@ test("real stdio entrypoint emits only MCP frames and exits on host disconnect",
     await client.connect(transport);
     expect(client.getServerVersion()).toMatchObject({ name: "agy-leader", version: "0.3.0" });
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(14);
+    expect(tools.tools).toHaveLength(16);
+    const tiers = { high: "custom-high", medium: "custom-medium", low: "custom-low" };
+    expect((await call(client, "agent_app_set_model_config", { tiers })).isError).not.toBe(true);
+    expect(await Bun.file(configPath).json()).toEqual({ tiers });
     expect(errors).toEqual([]);
-  } finally { await client.close(); }
+  } finally {
+    await client.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 }, 10_000);

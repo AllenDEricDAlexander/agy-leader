@@ -481,6 +481,85 @@ code {
 .provider-count span { overflow-wrap: anywhere; }
 .provider-count strong { font: 600 12px var(--mono); }
 .dashboard-block { margin-top: 28px; }
+.model-config {
+  padding: 18px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.model-config-hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 16px;
+}
+.model-config-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.model-config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.model-tier-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.model-tier-label > span {
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.model-config-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font: 12px var(--mono);
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.model-config-field input:hover:not(:disabled):not(:read-only) { border-color: var(--line); }
+.model-config-field input:focus-visible {
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 12%, transparent);
+}
+.model-config-field input:disabled { color: var(--muted); opacity: .65; }
+.model-tier-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+.model-config-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.model-config-status {
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.model-config-status[data-kind=success] { color: var(--positive); }
+.model-config-status[data-kind=error] { color: var(--negative); }
+#model-config-save {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--edge));
+}
+#model-config-save:hover:not(:disabled) { border-color: var(--accent); }
 .section-head {
   min-height: 32px;
   margin-bottom: 10px;
@@ -979,6 +1058,8 @@ dialog p {
   .dashboard .head-actions .connection { margin-right: auto; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric { padding: 13px; }
+  .model-config { padding: 14px; }
+  .model-config-fields { grid-template-columns: minmax(0, 1fr); }
   .filters { gap: 9px; }
   .filters label { flex: 1 1 140px; justify-content: space-between; }
   .filters .select-wrap { flex: 1; max-width: 210px; }

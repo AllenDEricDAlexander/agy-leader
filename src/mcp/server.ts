@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { isWasmActive, truncateUtf8Bytes } from "../core/accelerator.ts";
 import { AuditedTurnError, executeAuditedTurn, JobManager, WorktreeTurnError, withWorktree } from "../core/job-manager.ts";
 import type { ProviderRegistry } from "../core/registry.ts";
+import { DEFAULT_MODEL_CONFIG, ModelConfigStore, modelTiersSchema, taskIntensitySchema } from "../core/model-config.ts";
+import type { ModelConfig } from "../core/model-config.ts";
 import type { TurnRequest } from "../core/types.ts";
 import type { WorktreeManager } from "../core/worktree.ts";
 import { TraceStore } from "../core/trace-store.ts";
@@ -19,7 +21,8 @@ const turnArgs = {
   provider: providerArg,
   prompt: z.string().max(2_000_000).refine((s) => s.trim().length > 0, "prompt must not be empty"),
   thread_id: z.string().min(1).max(1024).optional(),
-  model: z.string().min(1).max(256).optional(),
+  model: z.string().min(1).max(256).optional().describe("Explicit model ID. Overrides task_intensity for any provider."),
+  task_intensity: taskIntensitySchema.optional().describe("Codex model tier: high for complex architecture or risky changes, medium for routine implementation and reviews, low for simple questions or mechanical edits. Other providers keep their own model defaults."),
   reasoning_effort: z.string().min(1).max(64).optional(),
   idle_timeout_ms: z.number().int().min(1).max(3_600_000).optional().describe("Maximum silence between provider events"),
   hard_timeout_ms: z.number().int().min(1).max(86_400_000).optional().describe("Absolute turn time limit"),
@@ -70,7 +73,12 @@ async function workspace(cwd: string): Promise<string> {
   return canonical;
 }
 
-export interface McpServerOptions { maxTextBytes?: number; traceStore?: TraceStore; worktreeManager?: WorktreeManager }
+export interface McpServerOptions {
+  maxTextBytes?: number;
+  traceStore?: TraceStore;
+  worktreeManager?: WorktreeManager;
+  modelConfigStore?: ModelConfigStore;
+}
 
 export function createMcpServer(registry: ProviderRegistry, jobManager: JobManager | undefined = undefined, options: McpServerOptions = {}): McpServer {
   const jobs = jobManager ?? new JobManager(registry, { worktreeManager: options.worktreeManager });
@@ -81,6 +89,7 @@ export function createMcpServer(registry: ProviderRegistry, jobManager: JobManag
   const server = new McpServer({ name: "agy-leader", version: "0.3.0" });
   // Libraries/tests default to memory-only storage. The executable injects the durable store.
   const traces = options.traceStore ?? new TraceStore({ filePath: null });
+  const modelConfig = options.modelConfigStore ?? new ModelConfigStore({ filePath: null });
   // Keep observing through transport shutdown: interrupted turns still need their final audit.
   jobs.eventBus.addSink?.(traces);
   registerUiResources(server);
@@ -96,9 +105,13 @@ export function createMcpServer(registry: ProviderRegistry, jobManager: JobManag
   type DispatchArgs = Omit<TurnRequest, "cwd" | "sandbox" | "signal"> & { cwd: string; provider?: string };
   async function dispatch(tool: "agent_ask" | "agent_run_task" | "agent_start_task", args: DispatchArgs, sandbox: TurnRequest["sandbox"], signal: AbortSignal): Promise<CallToolResult> {
     const provider = args.provider ?? registry.defaultProviderId;
-    const traceId = await traces.begin({ tool, provider, cwd: args.cwd, prompt: args.prompt, sandbox, thread_id: args.thread_id, model: args.model, reasoning_effort: args.reasoning_effort, isolated_worktree: Boolean(args.isolate_worktree || args.worktree_id), worktree_id: args.worktree_id });
+    let model = args.model;
+    if (model === undefined && provider === "codex" && args.task_intensity) {
+      model = (await modelConfig.read()).tiers[args.task_intensity];
+    }
+    const traceId = await traces.begin({ tool, provider, cwd: args.cwd, prompt: args.prompt, sandbox, thread_id: args.thread_id, model, reasoning_effort: args.reasoning_effort, isolated_worktree: Boolean(args.isolate_worktree || args.worktree_id), worktree_id: args.worktree_id });
     try {
-      const req: TurnRequest = { ...args, cwd: await workspace(args.cwd), sandbox, trace_id: traceId, ...(tool === "agent_start_task" ? {} : { signal }) };
+      const req: TurnRequest = { ...args, model, cwd: await workspace(args.cwd), sandbox, trace_id: traceId, ...(tool === "agent_start_task" ? {} : { signal }) };
       signal.throwIfAborted();
       if (tool === "agent_start_task") {
         const job = jobs.start(req, provider);
@@ -126,12 +139,13 @@ export function createMcpServer(registry: ProviderRegistry, jobManager: JobManag
   }, ({ provider }) => guarded(provider, async () => format({ default_provider: registry.defaultProviderId, providers: await registry.list(provider) }, contextFor(provider))));
 
   server.registerTool("agent_list_models", {
-    description: "List models, supported reasoning efforts and provider defaults.",
+    description: "List models, supported reasoning efforts and provider defaults. Codex also returns its current task_intensity_models mapping.",
     inputSchema: { provider: providerArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   }, ({ provider }) => guarded(provider, async () => {
     const result = await registry.get(provider).listModels();
-    return format(result, { provider: result.provider, model: result.default_model, reasoning_effort: result.default_reasoning_effort });
+    const data = result.provider === "codex" ? { ...result, task_intensity_models: (await modelConfig.read()).tiers } : result;
+    return format(data, { provider: result.provider, model: result.default_model, reasoning_effort: result.default_reasoning_effort });
   }));
 
   server.registerTool("agent_ask", {
@@ -252,6 +266,25 @@ export function createMcpServer(registry: ProviderRegistry, jobManager: JobManag
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     _meta: { ui: { visibility: ["app"] } },
   }, () => guarded(undefined, async () => { await traces.clearHistory(); return format({ cleared: true }, contextFor()); }));
+
+  const configResult = (config: ModelConfig) => format({ tiers: config.tiers, defaults: DEFAULT_MODEL_CONFIG.tiers }, contextFor("codex"));
+
+  registerAppTool(server, "agent_app_get_model_config", {
+    description: "Read the current and factory default Codex task intensity models.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    _meta: { ui: { visibility: ["app"] } },
+  }, () => guarded("codex", async () => configResult(await modelConfig.read())));
+
+  registerAppTool(server, "agent_app_set_model_config", {
+    description: "Save all three Codex task intensity models or restore their factory defaults.",
+    inputSchema: z.strictObject({
+      tiers: modelTiersSchema.optional(),
+      reset: z.literal(true).optional(),
+    }).refine(({ tiers, reset }) => Boolean(tiers) !== Boolean(reset), "Provide either tiers or reset: true."),
+    annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: false },
+    _meta: { ui: { visibility: ["app"] } },
+  }, ({ tiers }) => guarded("codex", async () => configResult(await modelConfig.save(tiers ? { tiers } : DEFAULT_MODEL_CONFIG))));
 
   registerAppTool(server, "agent_app_health", {
     description: "Check registered CLI strategies, accelerator and built local app assets.",

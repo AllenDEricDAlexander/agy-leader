@@ -2,6 +2,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { initializeAccelerator, isWasmActive } from "./core/accelerator.ts";
 import { JobManager } from "./core/job-manager.ts";
+import { ModelConfigStore } from "./core/model-config.ts";
 import { ProviderRegistry } from "./core/registry.ts";
 import { CodexProvider } from "./providers/codex/index.ts";
 import { ClaudeCodeProvider } from "./providers/claude-code/index.ts";
@@ -45,7 +46,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   registry.get();
   const jobs = new JobManager(registry);
   const traces = new TraceStore();
-  const server = createMcpServer(registry, jobs, { traceStore: traces });
+  const server = createMcpServer(registry, jobs, { traceStore: traces, modelConfigStore: new ModelConfigStore() });
   const transport = new StdioServerTransport();
   let closing: Promise<void> | undefined;
   let resolveClosed!: () => void;

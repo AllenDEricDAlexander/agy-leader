@@ -8,6 +8,7 @@ type ToolArguments = Record<string, unknown>;
 interface MonitorOptions {
   name: string;
   limit: number;
+  onReady?: () => void;
   onSnapshot: (visible: TraceSnapshot, all: TraceSnapshot) => void;
   onConnection: (connection: Connection) => void;
 }
@@ -120,6 +121,7 @@ export function createMonitor(options: MonitorOptions) {
       if (stopped) return;
       ready = true;
       applyTheme(app.getHostContext());
+      options.onReady?.();
       await refresh();
     } catch {
       if (!stopped) connection("unavailable");
