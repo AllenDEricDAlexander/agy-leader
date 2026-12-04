@@ -32,6 +32,8 @@ const iconPaths = {
   diagnostic: "m9 3-6 9h7l-1 9 12-13h-8l2-5H9Z",
   trace: "M4 5h6l4 14h6M4 19h5l6-14h5",
   loading: "M21 12a9 9 0 1 1-9-9",
+  archive: "M3 5h18v4H3V5Zm2 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4",
+  unarchive: "M3 5h18v4H3V5Zm2 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-7 8v-5m0 0-2.5 2.5M12 12l2.5 2.5",
 } as const;
 
 export type IconName = keyof typeof iconPaths;
@@ -64,6 +66,8 @@ const stageNames: Record<TraceStageName, string> = { agy_dispatch: "AGY 派发",
 const stageStates: Record<TraceStageStatus, string> = { pending: "待执行", active: "运行中", done: "已完成", failed: "失败", cancelled: "已取消" };
 const number = new Intl.NumberFormat("zh-CN");
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const compactClock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
+const compactDate = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit" });
 const dateTime = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export function providerName(id: string): string { return Object.hasOwn(providerNames, id) ? providerNames[id]! : id; }
@@ -83,6 +87,19 @@ export function timeLabel(ts: number, short = false): HTMLTimeElement {
   if (Number.isNaN(date.valueOf())) return el("time", "", "—");
   const entry = el("time", "", (short ? clock : dateTime).format(date));
   entry.dateTime = date.toISOString();
+  return entry;
+}
+
+export function compactTimeLabel(ts: number): HTMLTimeElement {
+  const date = new Date(ts);
+  if (Number.isNaN(date.valueOf())) return el("time", "", "—");
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const entry = el("time", "", (sameDay ? compactClock : compactDate).format(date));
+  entry.dateTime = date.toISOString();
+  entry.title = dateTime.format(date);
   return entry;
 }
 

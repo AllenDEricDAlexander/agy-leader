@@ -23,8 +23,10 @@
 
 在 Monitor 的「模型配置」视图可单独保存任一 Provider 或恢复其出厂值。用对应 Provider 的 `agent_list_models` 读取 `task_intensity_models`。如果本地 CLI 所选模型不支持 effort，将对应档位设为「跟随默认」。汇报采用 Provider 返回的实际模型和 effort。
 
-## 并行写入与交付
+## 并行写入、长周期执行与交付
 
+- 编码、重构与任何可能超过 1 分钟的任务一律使用异步 `agent_start_task`（避免同步 `agent_run_task` 撞上 MCP 宿主调用超时）。默认**无硬超时与无空闲超时**，支持长周期任务持续运行；除非用户明确要求，切勿传入 `hard_timeout_ms` 或 `idle_timeout_ms`。
+- 通过 `agent_task_status` 动态查看 `phase`、`progress_note`（含实时日志输出）、`steps` 与 `idle_ms` 判断进度：只要 Provider 仍在正常输出或执行，就继续等待，不要硬切断。
 - 同一工作区没有隔离时，严禁并发写入。并行开发不同模块时，对每个 `agent_start_task` 显式设置 `isolate_worktree: true`，并指定各自的 Provider、工作目录和模块边界。
 - 保留返回的 `job_id`，用 `agent_task_status` 读取最终结果。继续同一条隔离会话时，同时提供实际的 `thread_id` 与 `worktree_id`。
 - 先用 `agent_manage_worktrees(action: "diff")` 审查补丁与新增文件。确认合回符合用户授权后才用 `action: "apply"`。预检冲突时保留工作树，报告冲突并协商下一步。仅在用户授权丢弃改动时，用 `action: "cleanup"` 清理尚未合回的工作树。

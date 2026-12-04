@@ -27,8 +27,8 @@ const turnArgs = {
   model: z.string().min(1).max(256).optional().describe("Explicit model ID. Overrides task_intensity for any provider."),
   task_intensity: taskIntensitySchema.optional().describe("Target provider's model and reasoning tier: high for complex or risky changes, medium for routine implementation and reviews, low for simple tasks."),
   reasoning_effort: z.string().max(64).optional().describe("Explicit reasoning effort overrides task_intensity. Use an empty string to follow the provider's runtime default."),
-  idle_timeout_ms: z.number().int().min(1).max(3_600_000).optional().describe("Maximum silence between provider events"),
-  hard_timeout_ms: z.number().int().min(1).max(86_400_000).optional().describe("Absolute turn time limit"),
+  idle_timeout_ms: z.number().int().min(1).max(2_147_483_647).optional().describe("Optional silence cutoff override. Omitted by default (no idle timeout) so long-running tasks keep executing; do not set unless explicitly requested."),
+  hard_timeout_ms: z.number().int().min(1).max(2_147_483_647).optional().describe("Optional absolute cutoff override. Omitted by default (no hard time limit, supports multi-day runs); do not set unless explicitly requested."),
 };
 
 const worktreeArgs = {

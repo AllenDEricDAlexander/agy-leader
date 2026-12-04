@@ -10,8 +10,6 @@ import { CodexAppServerClient } from "./rpc-client.ts";
 import type { CodexConnection } from "./rpc-client.ts";
 import { CodexTurn, CodexTurnStoppedError, emitEvent, waitForSignal } from "./turn.ts";
 
-const DEFAULT_IDLE_MS = 120_000;
-const DEFAULT_HARD_MS = 30 * 60_000;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 
@@ -21,12 +19,12 @@ export interface CodexProviderOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-function timeout(value: number | undefined, fallback: number): number {
-  const ms = value ?? fallback;
-  if (!Number.isSafeInteger(ms) || ms < 1 || ms > 2_147_483_647) {
+function optionalTimeout(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
     throw new Error("Codex turn timeouts must be positive millisecond integers within the timer range.");
   }
-  return ms;
+  return value;
 }
 
 function errorMessage(error: unknown): string {
@@ -123,11 +121,13 @@ export class CodexProvider implements AgentProvider {
   }
 
   async executeTurn(request: TurnRequest, onEvent?: (event: UnifiedEvent) => void): Promise<TurnResult> {
-    const idleMs = timeout(request.idle_timeout_ms, DEFAULT_IDLE_MS);
-    const hardMs = timeout(request.hard_timeout_ms, DEFAULT_HARD_MS);
+    const idleMs = optionalTimeout(request.idle_timeout_ms);
+    const hardMs = optionalTimeout(request.hard_timeout_ms);
     const startedAt = performance.now();
     const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(new CodexTurnStoppedError("hard", hardMs)), hardMs);
+    const timer = hardMs !== undefined
+      ? setTimeout(() => deadline.abort(new CodexTurnStoppedError("hard", hardMs)), hardMs)
+      : undefined;
     const cancel = () => deadline.abort(new CodexTurnStoppedError("cancelled"));
     if (request.signal?.aborted) cancel();
     else request.signal?.addEventListener("abort", cancel, { once: true });
@@ -217,8 +217,8 @@ export class CodexProvider implements AgentProvider {
     request: TurnRequest,
     signal: AbortSignal,
     startedAt: number,
-    idleMs: number,
-    hardMs: number,
+    idleMs: number | undefined,
+    hardMs: number | undefined,
     onEvent?: (event: UnifiedEvent) => void,
   ): Promise<TurnResult> {
     signal.throwIfAborted();
@@ -234,10 +234,13 @@ export class CodexProvider implements AgentProvider {
     let session: Record<string, unknown> | undefined;
     try {
       // A resume can change thread settings. Hold its lock until the bounded RPC settles.
+      const rpcTimeoutMs = hardMs !== undefined
+        ? Math.min(10_000, Math.max(1, Math.ceil(hardMs - (performance.now() - startedAt))))
+        : 10_000;
       session = record(await connection.request(
         threadId ? "thread/resume" : "thread/start",
         threadId ? { ...params, threadId, excludeTurns: true } : params,
-        Math.min(10_000, Math.max(1, Math.ceil(hardMs - (performance.now() - startedAt)))),
+        rpcTimeoutMs,
       ));
     } catch (error) {
       signal.throwIfAborted();

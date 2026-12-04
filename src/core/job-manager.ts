@@ -277,6 +277,7 @@ interface Job {
   provider: AgentProvider;
   controller: AbortController;
   startTime: number;
+  lastActivityTime: number;
   completion?: Promise<void>;
   detachSignal?: () => void;
 }
@@ -336,10 +337,13 @@ export class JobManager {
     }
     if (this.#jobs.size >= this.#maxJobs) this.#evictOldestFinished();
 
+    const nowPerf = performance.now();
+    const nowWall = Date.now();
     const job: Job = {
       provider,
       controller: new AbortController(),
-      startTime: performance.now(),
+      startTime: nowPerf,
+      lastActivityTime: nowPerf,
       snapshot: {
         job_id: crypto.randomUUID(),
         provider: provider.id,
@@ -350,7 +354,9 @@ export class JobManager {
         progress_note: "Queued.",
         steps: [],
         elapsed_ms: 0,
-        created_at: Date.now(),
+        created_at: nowWall,
+        last_activity_at: nowWall,
+        idle_ms: 0,
       },
     };
     this.#jobs.set(job.snapshot.job_id, job);
@@ -391,9 +397,11 @@ export class JobManager {
   }
 
   #copy(job: Job): JobSnapshot {
+    const running = job.snapshot.finished_at === undefined;
     return structuredClone({
       ...job.snapshot,
-      elapsed_ms: job.snapshot.finished_at === undefined ? elapsed(job) : job.snapshot.elapsed_ms,
+      elapsed_ms: running ? elapsed(job) : job.snapshot.elapsed_ms,
+      idle_ms: running ? Math.max(0, Math.round(performance.now() - job.lastActivityTime)) : 0,
     });
   }
 
@@ -453,6 +461,8 @@ export class JobManager {
   #onEvent(job: Job, event: UnifiedEvent): void {
     const snapshot = job.snapshot;
     if (snapshot.status !== "running") return;
+    job.lastActivityTime = performance.now();
+    snapshot.last_activity_at = Date.now();
     switch (event.type) {
       case "phase_change":
         snapshot.phase = event.phase;

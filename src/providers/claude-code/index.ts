@@ -8,8 +8,6 @@ import type { ModelListResult, ProviderCapabilities, ProviderHealth, ThreadActio
 import { claudeRuntimeConfig, discoverClaude, type ClaudeUserSettings } from "./discovery.ts";
 import { ClaudeStream, nonempty, object } from "./stream.ts";
 
-const DEFAULT_IDLE_MS = 120_000;
-const DEFAULT_HARD_MS = 30 * 60_000;
 const DEFAULT_GRACE_MS = 600;
 const MAX_LOCAL_SESSIONS = 2_000;
 const MIN_CLAUDE_VERSION = "2.1.259";
@@ -41,6 +39,12 @@ interface CliOperation {
   turnId: string;
   controller: AbortController;
   finished: Promise<void>;
+}
+
+function optionalPositiveMs(input: number | undefined): number | undefined {
+  if (input === undefined) return undefined;
+  if (!Number.isSafeInteger(input) || input < 1 || input > 2_147_483_647) throw new Error("Claude Code timeout must be a positive millisecond integer within the timer range.");
+  return input;
 }
 
 function positiveMs(input: number | undefined, fallback: number): number {
@@ -159,8 +163,8 @@ export class ClaudeCodeProvider implements AgentProvider {
     if (req.reasoning_effort !== undefined && !EFFORTS.includes(req.reasoning_effort)) throw new Error(`Claude Code effort must be one of ${EFFORTS.join(", ")}.`);
     if (req.model?.startsWith("-") || req.model?.includes("\0")) throw new Error("Invalid Claude Code model identifier.");
 
-    const hardMs = positiveMs(req.hard_timeout_ms, DEFAULT_HARD_MS);
-    const idleMs = positiveMs(req.idle_timeout_ms, DEFAULT_IDLE_MS);
+    const hardMs = optionalPositiveMs(req.hard_timeout_ms);
+    const idleMs = optionalPositiveMs(req.idle_timeout_ms);
     const threadId = (req.thread_id ?? crypto.randomUUID()).toLowerCase();
     const turnId = crypto.randomUUID();
     const started = performance.now();
@@ -173,7 +177,9 @@ export class ClaudeCodeProvider implements AgentProvider {
       try { onEvent?.(event); } catch { /* Telemetry callback errors do not stop the CLI. */ }
     };
     this.#operations.add(operation);
-    const hardTimer = setTimeout(() => controller.abort(new ClaudeStopError("hard", hardMs)), hardMs);
+    const hardTimer = hardMs !== undefined
+      ? setTimeout(() => controller.abort(new ClaudeStopError("hard", hardMs)), hardMs)
+      : undefined;
     req.signal?.addEventListener("abort", cancel, { once: true });
     if (req.signal?.aborted) cancel();
     emit({ type: "phase_change", phase: "connecting" });
@@ -306,7 +312,7 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 
   async #run(command: string[], req: TurnRequest, operation: CliOperation,
-    emit: (event: UnifiedEvent) => void, started: number, idleMs: number): Promise<TurnResult> {
+    emit: (event: UnifiedEvent) => void, started: number, idleMs: number | undefined): Promise<TurnResult> {
     const config = await claudeRuntimeConfig(this.#env);
     // Claude's effort environment variable takes precedence over --effort.
     if (req.reasoning_effort) config.env.CLAUDE_CODE_EFFORT_LEVEL = req.reasoning_effort;
@@ -314,7 +320,7 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 
   async #runConfigured(command: string[], req: TurnRequest, operation: CliOperation,
-    emit: (event: UnifiedEvent) => void, started: number, idleMs: number,
+    emit: (event: UnifiedEvent) => void, started: number, idleMs: number | undefined,
     env: NodeJS.ProcessEnv, settings: string[]): Promise<TurnResult> {
     const { controller, threadId, turnId } = operation;
     const { signal } = controller;
@@ -354,7 +360,7 @@ export class ClaudeCodeProvider implements AgentProvider {
       }, this.#graceMs);
     };
     const armIdle = () => {
-      if (stopping) return;
+      if (stopping || idleMs === undefined) return;
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => controller.abort(new ClaudeStopError("idle", idleMs)), idleMs);
     };

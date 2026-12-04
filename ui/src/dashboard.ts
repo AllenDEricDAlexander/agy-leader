@@ -1,7 +1,7 @@
 import type { ProjectTrace, SessionTrace, TraceQuery, TraceSnapshot, TraceStatus, TurnTrace } from "../../src/core/trace-types.ts";
 import type { TaskIntensity } from "../../src/core/model-config.ts";
 import type { IconName } from "./components.ts";
-import { byId, count, detailSection, duration, el, empty, feedback, fileList, icon, phaseName, providerName, providerPill, renderConnection, replaceKeepingDetails, replaceKeepingFocus, stageLine, statusPill, stepList, timeLabel, worktreePill } from "./components.ts";
+import { byId, compactTimeLabel, count, detailSection, duration, el, empty, feedback, fileList, icon, phaseName, providerName, providerPill, renderConnection, replaceKeepingDetails, replaceKeepingFocus, stageLine, statusPill, stepList, timeLabel, worktreePill } from "./components.ts";
 import { createMonitor } from "./monitor.ts";
 
 const metrics = byId("metrics");
@@ -412,13 +412,20 @@ function sessionBody(session: SessionTrace): HTMLElement {
 type ArchiveTarget = { project_path: string } | { session_key: string };
 
 function archiveAction(target: ArchiveTarget, label: string, archived: boolean, parentArchived = false, inDetail = false): HTMLButtonElement {
-  const action = el("button", "button ghost archive-action", archived ? "恢复" : "归档");
+  const verb = archived ? "恢复" : "归档";
+  const action = el("button", inDetail ? "button ghost archive-action" : "icon-action archive-action");
   const key = "project_path" in target ? target.project_path : target.session_key;
   action.id = `archive-${"project_path" in target ? "project" : "session"}-${encodeURIComponent(key)}${inDetail ? "-detail" : ""}`;
   action.type = "button";
-  action.setAttribute("aria-label", `${action.textContent} ${label}`);
+  action.title = verb;
+  action.setAttribute("aria-label", `${verb} ${label}`);
   action.setAttribute("aria-disabled", String(archivePending || tracePending));
-  action.addEventListener("click", () => void setArchived(target, !archived, parentArchived));
+  action.append(icon(archived ? "unarchive" : "archive", inDetail ? 14 : 13));
+  if (inDetail) action.append(el("span", "", verb));
+  action.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void setArchived(target, !archived, parentArchived);
+  });
   return action;
 }
 
@@ -456,29 +463,53 @@ function sessionIdentity(session: SessionTrace): string {
   return session.thread_id ?? session.session_key;
 }
 
+function sessionTitle(session: SessionTrace): string {
+  const ordered = [...session.turns].sort((a, b) => a.started_at - b.started_at);
+  const prompt = ordered.find((turn) => turn.prompt_preview?.trim())?.prompt_preview;
+  if (prompt) return prompt.replace(/\s+/g, " ").trim();
+  const id = sessionIdentity(session);
+  return id.length > 12 ? id.slice(0, 8) : id;
+}
+
 function archivedPill(): HTMLElement {
   return el("span", "pill archive-pill", "已归档");
 }
 
+function statusDot(status: TraceStatus): HTMLElement {
+  const dot = el("span", "status-dot");
+  dot.dataset.status = status;
+  dot.setAttribute("aria-hidden", "true");
+  return dot;
+}
+
 function treeSession(session: SessionTrace): HTMLLIElement {
   const row = el("li", "tree-session");
+  const selected = session.session_key === selectedSessionKey;
+  if (selected) row.dataset.selected = "true";
   const button = el("button", "tree-session-button");
   button.id = `session-${encodeURIComponent(session.session_key)}`;
   button.type = "button";
-  button.title = sessionIdentity(session);
-  if (session.session_key === selectedSessionKey) button.setAttribute("aria-current", "true");
-  const heading = el("span", "tree-session-heading");
-  heading.append(el("strong", "", sessionIdentity(session)), statusPill(session.status));
-  const model = el("span", "inline tree-session-model");
-  model.append(providerPill(session.provider));
-  if (session.archived) model.append(archivedPill());
-  const modelLabel = el("span", "tree-model-id", sessionModelLabel(session));
-  modelLabel.title = modelLabel.textContent ?? "";
-  const metadata = el("span", "tree-session-meta");
-  const recent = el("span", "", "最后活动 ");
-  recent.append(timeLabel(session.recent_activity_at));
-  metadata.append(el("span", "", `${count(session.turn_count)} 轮`), recent);
-  button.append(heading, model, modelLabel, metadata);
+  const topic = sessionTitle(session);
+  button.title = `${topic}\n${sessionIdentity(session)}`;
+  if (selected) button.setAttribute("aria-current", "true");
+
+  const top = el("span", "tree-session-top");
+  const titleWrap = el("span", "tree-session-title-wrap");
+  titleWrap.append(statusDot(session.status), el("span", "tree-session-title", topic));
+  const time = compactTimeLabel(session.recent_activity_at);
+  time.className = "tree-session-time";
+  top.append(titleWrap, time);
+
+  const sub = el("span", "tree-session-sub");
+  const providerTag = el("span", "tree-provider-tag", providerName(session.provider));
+  providerTag.dataset.provider = session.provider;
+  const metaParts = [sessionModelLabel(session), `${count(session.turn_count)} 轮`].join(" · ");
+  const metaText = el("span", "tree-session-meta-text", metaParts);
+  metaText.title = metaParts;
+  sub.append(providerTag, metaText);
+  if (session.archived) sub.append(archivedPill());
+
+  button.append(top, sub);
   button.addEventListener("click", () => selectSession(session));
   row.append(button);
   if (session.archive_source !== "project") {
@@ -535,7 +566,7 @@ function treeProject(project: ProjectTrace | undefined, sessions: SessionTrace[]
 function summarizeSession(session: SessionTrace): HTMLElement {
   const header = el("header", "session-detail-header");
   const main = el("div", "session-detail-identity");
-  const title = el("h3", "", "Session 详情");
+  const title = el("h3", "", sessionTitle(session));
   title.id = "session-title";
   title.tabIndex = -1;
   main.append(title, el("p", "session-project-path", session.project_path));
@@ -579,7 +610,10 @@ function selectSession(session: SessionTrace): void {
   selectedSessionKey = session.session_key;
   sessionPage = undefined;
   projectTree.querySelector("[aria-current]")?.removeAttribute("aria-current");
-  byId(`session-${encodeURIComponent(session.session_key)}`).setAttribute("aria-current", "true");
+  projectTree.querySelector("[data-selected]")?.removeAttribute("data-selected");
+  const next = byId(`session-${encodeURIComponent(session.session_key)}`);
+  next.setAttribute("aria-current", "true");
+  next.closest<HTMLElement>(".tree-session")?.setAttribute("data-selected", "true");
   showSelectedSession();
   if (window.matchMedia("(max-width: 760px)").matches) byId("session-title").focus();
 }

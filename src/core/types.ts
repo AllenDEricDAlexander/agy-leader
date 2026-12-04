@@ -137,6 +137,8 @@ export interface JobSnapshot {
   reasoning_effort?: string;
   elapsed_ms: number;
   created_at: number;
+  last_activity_at?: number;
+  idle_ms?: number;
   finished_at?: number;
   result?: TurnResult;
   git_audit?: GitAuditResult;

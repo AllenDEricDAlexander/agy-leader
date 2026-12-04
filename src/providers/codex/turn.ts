@@ -86,7 +86,7 @@ interface TurnContext {
   model: string;
   effort?: string;
   startedAt: number;
-  idleMs: number;
+  idleMs?: number;
   onEvent?: (event: UnifiedEvent) => void;
 }
 
@@ -225,7 +225,7 @@ export class CodexTurn {
   }
 
   #touch(): void {
-    if (this.#outcomeSet) return;
+    if (this.#outcomeSet || this.#context.idleMs === undefined) return;
     clearTimeout(this.#idle);
     this.#idle = setTimeout(() => this.#stop(new CodexTurnStoppedError("idle", this.#context.idleMs)), this.#context.idleMs);
   }
@@ -322,6 +322,15 @@ export class CodexTurn {
         if (!delta || !itemId) break;
         this.#deltas.set(itemId, (this.#deltas.get(itemId) ?? "") + delta);
         this.#emit({ type: "message", text: delta, is_final: false });
+        break;
+      }
+      case "item/commandExecution/outputDelta":
+      case "item/reasoning/summaryTextDelta":
+      case "item/reasoning/textDelta": {
+        const delta = nonempty(params.delta);
+        if (!delta) break;
+        const line = delta.replace(/\s+/g, " ").trim();
+        if (line) this.#emit({ type: "message", text: line.slice(-240), is_final: false });
         break;
       }
       case "thread/tokenUsage/updated":
